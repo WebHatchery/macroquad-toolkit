@@ -94,6 +94,15 @@ the requested scale to fit minimum logical dimensions. Pair `begin()` with
 Use a separate world camera. `draw_notifications_in_viewport` accepts the same UI
 bounds. See [shared settings](docs/SETTINGS.md) for safe display previews.
 
+For games that reflow between desktop sizes, create
+`ScreenFit::FULL_HD.viewport()` each frame. It uses one window pixel per
+layout unit from 1280×720 through 1920×1080. Above that range it scales up
+with the limiting dimension, so a 3840×2160 window uses a 1920×1080 layout
+at 2× scale. Below that range it shrinks to 85%, leaving compact layout and
+minimum-window recovery to the game. The UI scale preference multiplies the
+automatic scale. Use `ScreenFit::new` to choose different thresholds or a floor
+for your layout. See [screen fitting](docs/SETTINGS.md#screen-fitting) for wiring.
+
 ## Cameras
 
 `CameraTransform` is a pure logical-pixel transform. Supply an explicit `Rect`
