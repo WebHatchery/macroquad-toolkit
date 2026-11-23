@@ -5,10 +5,12 @@
 //! and session ends are retained locally until the intake acknowledges them.
 
 mod config;
+mod game;
 mod protocol;
 mod storage;
 
 pub use config::AnalyticsConfig;
+pub use game::{GameAnalytics, RunState};
 pub use protocol::{validate_run_report, AnalyticsEventName};
 
 use crate::net::{HttpClient, Pending};
