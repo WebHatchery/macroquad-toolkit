@@ -166,5 +166,7 @@ pub mod prelude_net {
 /// Re-exports for games that enable the optional `analytics` feature.
 #[cfg(feature = "analytics")]
 pub mod prelude_analytics {
-    pub use crate::analytics::{AnalyticsClient, AnalyticsConfig, AnalyticsEventName};
+    pub use crate::analytics::{
+        validate_run_report, AnalyticsClient, AnalyticsConfig, AnalyticsEventName,
+    };
 }

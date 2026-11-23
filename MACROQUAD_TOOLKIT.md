@@ -188,11 +188,50 @@ WASM uses `quad-net.js`. The toolkit handles headers, JSON and transport timeout
 Games own retry cooldowns, sessions, authentication, endpoint types and CORS.
 Retain the last safe projection and expose connection failures in the game UI.
 
-With `analytics`, create one `AnalyticsClient`, call `update(dt, is_active)` each
-frame and report sparse milestones or the dedicated completion/store-click
-events. It owns anonymous IDs, launch sessions, active-time heartbeats, batching
-and retries. Games own collection/consent policy and when the client is created;
-telemetry failures must not interrupt gameplay.
+Enable the `analytics` feature for Hatchery Signals. Copy the shared
+`endpoint` and your game's `slug` and `write_key` from
+`../rust_management/docs/analytics-registry.json` into a per-game
+`assets/data/analytics.json` with `schema_version: 1`. Use the registry
+slug as the JSON `game` field. Include only your game's entry in its build.
+
+```rust,ignore
+use macroquad_toolkit::prelude_analytics::*;
+
+let config = AnalyticsConfig::from_json(
+    macroquad_toolkit::include_json_str!("../assets/data/analytics.json"),
+    env!("CARGO_PKG_VERSION"),
+    "webhatchery",
+)?;
+let mut signals = AnalyticsClient::with_collection(config, analytics_allowed, share_play_data);
+
+// In the frame loop:
+signals.update(macroquad::time::get_frame_time(), foreground_play);
+
+// At gameplay transitions:
+signals.run_started(serde_json::json!({ "mode": "normal", "start_floor": 1 }))?;
+signals.run_ended(serde_json::json!({
+    "outcome": "died",
+    "wave": 14,
+    "seconds": signals.run_seconds(),
+    "player": { "thick_hide": 2 }
+}))?;
+```
+
+Choose a source for each build, such as `dev`, `preview`, `itch`, `webhatchery`,
+`steam` or `desktop`. Treat config and invalid report errors as diagnostics
+at the game boundary so telemetry never interrupts play. For headless,
+capture or automated runs, pass `false` for `analytics_allowed`. Native
+`--no-analytics` and `--no-save` also force collection off for the launch.
+Call `set_enabled` when the player changes their sharing preference and persist
+the preference in the game's settings.
+
+Run reports use catalogue IDs, counts and flags. See the analytics site's
+`docs/EVENT_CONTRACT.md` for dashboard fields and size limits. Call
+`resume_run` when continuing a saved run and `milestone_once` for progression
+that should count once per installation. Call `end_session` before a graceful
+exit. The client retains important events in a bounded local queue through
+retries and across launches, including the original session and build tags.
+Use the updated publisher's `quad-net.js` and `storage.js` for web builds.
 
 With native-only `db`, `Database::new` opens SQLite, `run_raw_migrations` executes
 supplied statements sequentially, and `pool` exposes SQLx. The helper is not a

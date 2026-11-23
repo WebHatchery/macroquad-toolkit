@@ -1,160 +1,163 @@
-//! Anonymous WebHatchery game telemetry for native and WebGL builds.
+//! Anonymous Hatchery Signals telemetry for native and WebGL games.
 //!
-//! The client deliberately accepts a small vocabulary of decision-useful events.
-//! It batches delivery, retries failed batches, and counts only time that the game
-//! reports as active. Games remain responsible for deciding what "active" means.
+//! Keep one client per game, call `update` from the frame loop, and pass the
+//! game's foreground play state. Run reports, milestones, completion events
+//! and session ends are retained locally until the intake acknowledges them.
+
+mod config;
+mod protocol;
+mod storage;
+
+pub use config::AnalyticsConfig;
+pub use protocol::{validate_run_report, AnalyticsEventName};
 
 use crate::net::{HttpClient, Pending};
-use crate::persistence::{load_string_key, save_string_key};
-use serde::{Deserialize, Serialize};
+use protocol::{identifier, BuildTags, Event, EventBatch, IngestEnvelope, QueuedEvent};
+use serde_json::Value;
 use std::collections::VecDeque;
+use storage::Installation;
 
-const INSTALLATION_KEY: &str = "analytics_installation_id";
 const SCHEMA_VERSION: u8 = 1;
 const MAX_QUEUE: usize = 100;
 const MAX_BATCH: usize = 25;
+const MAX_SECONDS: u64 = 31_536_000;
 const REQUEST_TIMEOUT_SECONDS: f32 = 8.0;
 const RETRY_SECONDS: f32 = 15.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AnalyticsEventName {
-    SessionStarted,
-    SessionHeartbeat,
-    Milestone,
-    DemoCompleted,
-    FullGameClicked,
-    GameCompleted,
-    SessionEnded,
-}
-
-#[derive(Debug, Clone)]
-pub struct AnalyticsConfig {
-    pub endpoint: String,
-    pub write_key: String,
-    pub game: String,
-    pub version: String,
-    pub platform: String,
-    pub source: String,
-    pub heartbeat_seconds: f32,
-    pub flush_seconds: f32,
-}
-
-impl AnalyticsConfig {
-    pub fn web(
-        endpoint: impl Into<String>,
-        write_key: impl Into<String>,
-        game: impl Into<String>,
-        version: impl Into<String>,
-        source: impl Into<String>,
-    ) -> Self {
-        Self {
-            endpoint: endpoint.into(),
-            write_key: write_key.into(),
-            game: game.into(),
-            version: version.into(),
-            platform: "web".to_owned(),
-            source: source.into(),
-            heartbeat_seconds: 60.0,
-            flush_seconds: 30.0,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct QueuedEvent {
-    event_id: String,
-    installation_id: String,
-    session_id: String,
-    event: AnalyticsEventName,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    value: Option<String>,
-    active_seconds: u64,
-    session_elapsed_seconds: u64,
-}
-
-#[derive(Serialize)]
-struct EventBatch<'a> {
-    schema_version: u8,
-    game: &'a str,
-    version: &'a str,
-    platform: &'a str,
-    source: &'a str,
-    events: &'a [QueuedEvent],
-}
-
-#[derive(Debug, Deserialize)]
-struct IngestEnvelope {
-    success: bool,
+#[derive(Default)]
+struct Session {
+    id: String,
+    sequence: u64,
+    active_seconds: f64,
+    elapsed_seconds: f64,
+    run_seconds: f64,
+    heartbeat_elapsed: f32,
+    ended: bool,
 }
 
 pub struct AnalyticsClient {
     config: AnalyticsConfig,
+    tags: BuildTags,
     http: HttpClient,
-    installation_id: String,
-    session_id: String,
-    queued: VecDeque<QueuedEvent>,
-    in_flight_events: Vec<QueuedEvent>,
-    in_flight: Option<Pending<IngestEnvelope>>,
-    active_seconds: f32,
-    elapsed_seconds: f32,
-    heartbeat_elapsed: f32,
+    allowed: bool,
+    installation: Option<Installation>,
+    session: Session,
+    queue: VecDeque<QueuedEvent>,
+    in_flight: Option<(usize, Pending<IngestEnvelope>)>,
     flush_elapsed: f32,
     retry_remaining: f32,
     flush_requested: bool,
-    ended: bool,
 }
 
 impl AnalyticsClient {
+    /// Start collection for a game that already checked its launch and privacy settings.
     pub fn new(config: AnalyticsConfig) -> Self {
-        let installation_id = load_string_key(&config.game, INSTALLATION_KEY)
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| {
-                let id = random_id();
-                let _ = save_string_key(&config.game, INSTALLATION_KEY, &id);
-                id
-            });
-        Self::with_ids(config, installation_id, random_id())
+        Self::with_collection(config, true, true)
     }
 
-    fn with_ids(config: AnalyticsConfig, installation_id: String, session_id: String) -> Self {
-        let mut http = HttpClient::new(&config.endpoint);
-        http.set_header("X-WebHatchery-Analytics-Key", config.write_key.clone());
+    /// `allowed` is the launch policy, including capture and headless modes.
+    /// `enabled` is the player's persisted preference. Native `--no-analytics`
+    /// and `--no-save` also disable collection for the whole launch.
+    pub fn with_collection(config: AnalyticsConfig, allowed: bool, enabled: bool) -> Self {
+        let allowed = allowed
+            && launch_allows_collection()
+            && match config.validate() {
+                Ok(()) => true,
+                Err(error) => {
+                    macroquad::logging::warn!("{}", error);
+                    false
+                }
+            };
+        let tags = BuildTags {
+            version: config.version.clone(),
+            platform: config.platform.clone(),
+            source: config.source.clone(),
+        };
+        let http = HttpClient::new(&config.endpoint)
+            .with_header("X-WebHatchery-Analytics-Key", config.write_key.clone());
         let mut client = Self {
             config,
+            tags,
             http,
-            installation_id,
-            session_id,
-            queued: VecDeque::new(),
-            in_flight_events: Vec::new(),
+            allowed,
+            installation: None,
+            session: Session::default(),
+            queue: VecDeque::new(),
             in_flight: None,
-            active_seconds: 0.0,
-            elapsed_seconds: 0.0,
-            heartbeat_elapsed: 0.0,
             flush_elapsed: 0.0,
             retry_remaining: 0.0,
             flush_requested: false,
-            ended: false,
         };
-        client.emit(AnalyticsEventName::SessionStarted, None);
+        client.set_enabled(enabled);
         client
     }
 
-    /// Advance telemetry from the game loop. Pass `true` only while the player
-    /// is meaningfully interacting or unpaused in foreground gameplay.
+    pub fn is_enabled(&self) -> bool {
+        self.installation.is_some()
+    }
+
+    /// Apply the player's setting. Disabling discards unsent events and stops
+    /// retries. A request already handed to the transport can still arrive.
+    /// Re-enabling starts a new session with the same anonymous installation ID.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if !self.allowed {
+            return;
+        }
+        if !enabled {
+            self.installation = None;
+            self.queue.clear();
+            self.in_flight = None;
+            self.save_queue();
+            return;
+        }
+        if self.is_enabled() {
+            return;
+        }
+        let Some(id) = storage::random_id() else {
+            macroquad::logging::warn!("Could not generate an analytics session ID");
+            return;
+        };
+        let Some(installation) = storage::installation(&self.config.game) else {
+            macroquad::logging::warn!("Could not generate an analytics installation ID");
+            return;
+        };
+        self.installation = Some(installation);
+        self.session = Session {
+            id,
+            ..Session::default()
+        };
+        self.queue = storage::load_queue(&self.config.game, &self.config.endpoint);
+        self.queue.truncate(MAX_QUEUE);
+        self.flush_elapsed = 0.0;
+        self.retry_remaining = 0.0;
+        self.emit(AnalyticsEventName::SessionStarted, None, None);
+        self.request_flush();
+    }
+
+    /// Advance delivery and time counters using unscaled frame seconds.
+    /// Report active play only when the game is in the foreground.
     pub fn update(&mut self, dt: f32, is_active: bool) {
-        let dt = dt.clamp(0.0, 1.0);
-        self.elapsed_seconds += dt;
+        if !self.is_enabled() {
+            return;
+        }
+        let dt = if dt.is_finite() {
+            dt.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         self.flush_elapsed += dt;
         self.retry_remaining = (self.retry_remaining - dt).max(0.0);
-
-        if is_active && !self.ended {
-            self.active_seconds += dt;
-            self.heartbeat_elapsed += dt;
-            if self.heartbeat_elapsed >= self.config.heartbeat_seconds.max(1.0) {
-                self.heartbeat_elapsed = 0.0;
-                self.emit(AnalyticsEventName::SessionHeartbeat, None);
+        if !self.session.ended {
+            self.session.elapsed_seconds += f64::from(dt);
+            if is_active {
+                self.session.active_seconds += f64::from(dt);
+                self.session.run_seconds += f64::from(dt);
+                self.session.heartbeat_elapsed += dt;
+                let interval = self.config.heartbeat_seconds.max(1.0);
+                if self.session.heartbeat_elapsed >= interval {
+                    self.session.heartbeat_elapsed -= interval;
+                    self.emit(AnalyticsEventName::SessionHeartbeat, None, None);
+                }
             }
         }
 
@@ -162,38 +165,82 @@ impl AnalyticsClient {
         let periodic_flush = self.flush_elapsed >= self.config.flush_seconds.max(1.0);
         if self.in_flight.is_none()
             && self.retry_remaining <= 0.0
-            && !self.queued.is_empty()
+            && !self.queue.is_empty()
             && (periodic_flush || self.flush_requested)
         {
             self.begin_flush();
         }
     }
 
+    /// Send a stable ID that describes a meaningful progression moment.
+    /// IDs outside the portal's allowed alphabet or length are ignored.
     pub fn milestone(&mut self, name: impl Into<String>) {
-        self.emit(AnalyticsEventName::Milestone, Some(name.into()));
-        self.request_flush();
+        let name = name.into();
+        if !name.is_empty() && identifier(&name, 100) {
+            self.track(AnalyticsEventName::Milestone, Some(name), None);
+        }
+    }
+
+    /// Send this milestone at most once per installation, including across launches.
+    pub fn milestone_once(&mut self, name: impl Into<String>) {
+        let name = name.into();
+        if name.is_empty() || !identifier(&name, 100) {
+            return;
+        }
+        let Some(installation) = self.installation.as_mut().filter(|_| !self.session.ended) else {
+            return;
+        };
+        if installation.milestones.insert(name.clone()) {
+            storage::save_installation(&self.config.game, installation);
+            self.milestone(name);
+        }
+    }
+
+    /// Start the run clock and enqueue a validated report.
+    pub fn run_started(&mut self, report: Value) -> Result<(), String> {
+        validate_run_report(&report)?;
+        self.resume_run();
+        self.track(AnalyticsEventName::RunStarted, None, Some(report));
+        self.milestone_once("first_run_started");
+        Ok(())
+    }
+
+    /// Restart the active-time clock when continuing a saved run.
+    pub fn resume_run(&mut self) {
+        self.session.run_seconds = 0.0;
+    }
+
+    /// Active seconds since the last run start or resume.
+    pub fn run_seconds(&self) -> u64 {
+        seconds(self.session.run_seconds)
+    }
+
+    /// Enqueue a report for a run that ended. Games supply their own outcome
+    /// and other dashboard fields, such as `"seconds": client.run_seconds()`.
+    pub fn run_ended(&mut self, report: Value) -> Result<(), String> {
+        validate_run_report(&report)?;
+        self.track(AnalyticsEventName::RunEnded, None, Some(report));
+        self.milestone_once("first_run_finished");
+        Ok(())
     }
 
     pub fn demo_completed(&mut self) {
-        self.emit(AnalyticsEventName::DemoCompleted, None);
-        self.request_flush();
+        self.track(AnalyticsEventName::DemoCompleted, None, None);
     }
 
     pub fn full_game_clicked(&mut self) {
-        self.emit(AnalyticsEventName::FullGameClicked, None);
-        self.request_flush();
+        self.track(AnalyticsEventName::FullGameClicked, None, None);
     }
 
     pub fn game_completed(&mut self) {
-        self.emit(AnalyticsEventName::GameCompleted, None);
-        self.request_flush();
+        self.track(AnalyticsEventName::GameCompleted, None, None);
     }
 
+    /// Retain the session end for delivery on a later frame or the next launch.
     pub fn end_session(&mut self) {
-        if !self.ended {
-            self.ended = true;
-            self.emit(AnalyticsEventName::SessionEnded, None);
-            self.request_flush();
+        if self.is_enabled() && !self.session.ended {
+            self.track(AnalyticsEventName::SessionEnded, None, None);
+            self.session.ended = true;
         }
     }
 
@@ -201,72 +248,118 @@ impl AnalyticsClient {
         self.flush_requested = true;
     }
 
+    /// Number of unsent or unacknowledged events.
     pub fn queued_count(&self) -> usize {
-        self.queued.len() + self.in_flight_events.len()
+        self.queue.len()
     }
 
-    fn emit(&mut self, event: AnalyticsEventName, value: Option<String>) {
-        if self.queued.len() >= MAX_QUEUE {
-            self.queued.pop_front();
+    fn track(&mut self, event: AnalyticsEventName, value: Option<String>, data: Option<Value>) {
+        if !self.session.ended {
+            self.emit(event, value, data);
+            self.request_flush();
         }
-        self.queued.push_back(QueuedEvent {
-            event_id: random_id(),
-            installation_id: self.installation_id.clone(),
-            session_id: self.session_id.clone(),
-            event,
-            value: value.map(|value| value.chars().take(100).collect()),
-            active_seconds: self.active_seconds.floor() as u64,
-            session_elapsed_seconds: self.elapsed_seconds.floor() as u64,
+    }
+
+    fn emit(&mut self, event: AnalyticsEventName, value: Option<String>, data: Option<Value>) {
+        let Some(installation) = &self.installation else {
+            return;
+        };
+        let mut retained_changed = event.is_retained();
+        if self.queue.len() >= MAX_QUEUE {
+            let sending = self.in_flight.as_ref().map_or(0, |(count, _)| *count);
+            let disposable = self
+                .queue
+                .iter()
+                .enumerate()
+                .skip(sending)
+                .find_map(|(index, entry)| (!entry.event.event.is_retained()).then_some(index));
+            if disposable.is_none() && !retained_changed {
+                return;
+            }
+            if let Some(removed) = self.queue.remove(disposable.unwrap_or(sending)) {
+                retained_changed |= removed.event.event.is_retained();
+            }
+        }
+        self.session.sequence += 1;
+        self.queue.push_back(QueuedEvent {
+            tags: self.tags.clone(),
+            event: Event {
+                event_id: format!("{}-{:x}", self.session.id, self.session.sequence),
+                installation_id: installation.id.clone(),
+                session_id: self.session.id.clone(),
+                event,
+                value,
+                data,
+                active_seconds: seconds(self.session.active_seconds),
+                session_elapsed_seconds: seconds(self.session.elapsed_seconds),
+            },
         });
+        if retained_changed {
+            self.save_queue();
+        }
     }
 
     fn begin_flush(&mut self) {
-        self.in_flight_events = (0..MAX_BATCH)
-            .filter_map(|_| self.queued.pop_front())
+        let tags = &self.queue[0].tags;
+        let events: Vec<_> = self
+            .queue
+            .iter()
+            .take(MAX_BATCH)
+            .take_while(|item| &item.tags == tags)
+            .map(|item| &item.event)
             .collect();
+        let count = events.len();
         let batch = EventBatch {
             schema_version: SCHEMA_VERSION,
             game: &self.config.game,
-            version: &self.config.version,
-            platform: &self.config.platform,
-            source: &self.config.source,
-            events: &self.in_flight_events,
+            tags,
+            events,
         };
-        self.in_flight = Some(self.http.post_json("", &batch));
+        self.in_flight = Some((count, self.http.post_json("", &batch)));
         self.flush_elapsed = 0.0;
         self.flush_requested = false;
     }
 
     fn poll_request(&mut self, dt: f32) {
-        let Some(pending) = self.in_flight.as_mut() else {
+        let Some((count, pending)) = &mut self.in_flight else {
             return;
         };
         let Some(result) = pending.poll_timed(dt, REQUEST_TIMEOUT_SECONDS) else {
             return;
         };
+        let count = *count;
         self.in_flight = None;
         match result {
-            Ok(envelope) if envelope.success => self.in_flight_events.clear(),
-            _ => {
-                for event in self.in_flight_events.drain(..).rev() {
-                    self.queued.push_front(event);
+            Ok(envelope) if envelope.success => {
+                let mut retained_changed = false;
+                for queued in self.queue.drain(..count) {
+                    retained_changed |= queued.event.event.is_retained();
                 }
-                self.retry_remaining = RETRY_SECONDS;
+                if retained_changed {
+                    self.save_queue();
+                }
             }
+            _ => self.retry_remaining = RETRY_SECONDS,
         }
-        if !self.queued.is_empty() {
-            self.flush_requested = true;
-        }
+        self.flush_requested = !self.queue.is_empty();
+    }
+
+    fn save_queue(&self) {
+        storage::save_queue(&self.config.game, &self.config.endpoint, &self.queue);
     }
 }
 
-fn random_id() -> String {
-    let a = macroquad::rand::rand();
-    let b = macroquad::rand::rand();
-    let c = macroquad::rand::rand();
-    let d = macroquad::rand::rand();
-    format!("{a:08x}-{b:08x}-{c:08x}-{d:08x}")
+fn seconds(value: f64) -> u64 {
+    (value as u64).min(MAX_SECONDS)
 }
 
-#[cfg(test)]
-mod tests;
+fn launch_allows_collection() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        !std::env::args_os().any(|arg| arg == "--no-analytics" || arg == "--no-save")
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        true
+    }
+}
