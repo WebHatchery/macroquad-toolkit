@@ -57,6 +57,21 @@ impl GameAnalytics {
         }
     }
 
+    /// Start with a game-owned preference instead of showing the shared
+    /// analytics choice screen.
+    pub async fn start_with_preference(
+        json: &str,
+        version: &str,
+        allowed: bool,
+        source: Option<&str>,
+        enabled: bool,
+    ) -> Self {
+        Self {
+            client: Self::start_client_with_preference(json, version, allowed, source, enabled),
+            ..Self::default()
+        }
+    }
+
     /// Apply the shared privacy policy to games that manage their own events.
     pub async fn start_client(
         json: &str,
@@ -80,6 +95,31 @@ impl GameAnalytics {
             }
         };
         let enabled = privacy::choice(&config.game, host.configure).await;
+        Some(AnalyticsClient::with_collection(config, true, enabled))
+    }
+
+    fn start_client_with_preference(
+        json: &str,
+        version: &str,
+        allowed: bool,
+        source: Option<&str>,
+        enabled: bool,
+    ) -> Option<AnalyticsClient> {
+        if !allowed || !launch_allows_collection() {
+            return None;
+        }
+        let host = privacy::host();
+        if host.disabled {
+            return None;
+        }
+        let config = match AnalyticsConfig::from_json(json, version, source.unwrap_or(host.source))
+        {
+            Ok(config) => config,
+            Err(error) => {
+                macroquad::logging::warn!("{}", error);
+                return None;
+            }
+        };
         Some(AnalyticsClient::with_collection(config, true, enabled))
     }
 
