@@ -23,6 +23,8 @@ pub enum MenuView {
 pub(crate) enum MainItem {
     Resume,
     Settings,
+    /// A game-supplied entry (index into `menu_actions`), always shown.
+    Shared(usize),
     /// A game-supplied entry (index into `actions`), shown while in game.
     Custom(usize),
     ExitToMenu,
@@ -36,6 +38,7 @@ pub(crate) struct MenuState {
     pub(crate) features: SettingsFeatures,
     pub(crate) toggles: Vec<SettingsToggle>,
     pub(crate) actions: Vec<PauseAction>,
+    pub(crate) menu_actions: Vec<PauseAction>,
     settings: GameSettings,
     defaults: GameSettings,
     pub(crate) in_game: bool,
@@ -85,6 +88,7 @@ impl MenuState {
 
     pub(crate) fn main_items(&self) -> Vec<MainItem> {
         let mut items = vec![MainItem::Resume, MainItem::Settings];
+        items.extend((0..self.menu_actions.len()).map(MainItem::Shared));
         if self.in_game {
             items.extend((0..self.actions.len()).map(MainItem::Custom));
             items.push(MainItem::ExitToMenu);
@@ -201,6 +205,13 @@ impl MenuState {
             MainItem::ExitToMenu => {
                 self.close();
                 self.events.push_back(MenuEvent::ExitToMenu);
+            }
+            MainItem::Shared(index) => {
+                if let Some(action) = self.menu_actions.get(index) {
+                    let id = action.id;
+                    self.close();
+                    self.events.push_back(MenuEvent::Action(id));
+                }
             }
             MainItem::Custom(index) => {
                 if let Some(action) = self.actions.get(index) {

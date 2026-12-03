@@ -3,7 +3,8 @@
 //! Every game gets the same three things from this module:
 //!
 //! - **Escape opens a menu** with Resume, Settings, Exit to Menu (only while
-//!   a run is in progress) and Exit Game.
+//!   a run is in progress) and Exit Game, plus any game entries registered
+//!   with [`set_menu_actions`] (always) or [`set_pause_actions`] (in game).
 //! - **One settings page** — the toolkit [`SettingsPanel`] — with volume
 //!   controls always present, even in games that have no audio yet.
 //! - **An exit path** for title screens: [`quit_game`].
@@ -26,6 +27,7 @@
 //!         match event {
 //!             MenuEvent::ExitToMenu => { /* return to the title screen */ }
 //!             MenuEvent::SettingsApplied(_settings) => { /* re-apply audio */ }
+//!             MenuEvent::Action(_id) => { /* a set_pause_actions / set_menu_actions entry */ }
 //!         }
 //!     }
 //!     macroquad::window::next_frame().await;
@@ -114,6 +116,13 @@ pub fn set_toggles(toggles: &[SettingsToggle]) {
 /// [`MenuEvent::Action`].
 pub fn set_pause_actions(actions: &[PauseAction]) {
     with(|menu| menu.actions = actions.to_vec());
+}
+
+/// Game-specific entries shown on the menu at all times (title and in game),
+/// right after Settings: for a game's own options screen, say. Choosing one
+/// closes the menu and sends [`MenuEvent::Action`].
+pub fn set_menu_actions(actions: &[PauseAction]) {
+    with(|menu| menu.menu_actions = actions.to_vec());
 }
 
 /// The committed settings (what was last applied).

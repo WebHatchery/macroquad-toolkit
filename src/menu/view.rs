@@ -98,6 +98,11 @@ fn card(rect: Rect, title: &str) {
 
 fn label(item: MainItem) -> &'static str {
     match item {
+        MainItem::Shared(index) => with(|menu| {
+            menu.menu_actions
+                .get(index)
+                .map_or("", |action| action.label)
+        }),
         MainItem::Custom(index) => {
             with(|menu| menu.actions.get(index).map_or("", |action| action.label))
         }
