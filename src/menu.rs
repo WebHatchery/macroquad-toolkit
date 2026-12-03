@@ -121,6 +121,13 @@ pub fn settings() -> GameSettings {
     with(|menu| menu.settings().clone())
 }
 
+/// Replace the committed settings after the game changed one itself (a
+/// hotkey such as F3 for the FPS counter), so the settings page starts from
+/// it and a later Apply does not undo it. The game saves it as usual.
+pub fn replace_settings(settings: GameSettings) {
+    with(|menu| menu.replace_settings(settings));
+}
+
 /// Tell the menu whether a run is in progress. "Exit to Menu" is offered only
 /// while this is true; title screens leave it false.
 pub fn set_in_game(in_game: bool) {

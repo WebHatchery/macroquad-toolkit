@@ -75,6 +75,10 @@ impl MenuState {
         &self.settings
     }
 
+    pub(crate) fn replace_settings(&mut self, settings: GameSettings) {
+        self.settings = settings;
+    }
+
     pub(crate) fn view(&self) -> MenuView {
         self.view
     }
