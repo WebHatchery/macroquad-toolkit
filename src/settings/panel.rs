@@ -24,6 +24,8 @@ pub struct SettingsFeatures {
     pub camera_rotation: bool,
     /// Frame-rate counter toggle (`GameSettings::show_fps`).
     pub show_fps: bool,
+    /// Simulation speed a new run starts at (`GameSettings::default_speed`).
+    pub default_speed: bool,
 }
 
 /// A game-specific on/off row stored in `GameSettings::flags[key]`.
@@ -70,6 +72,8 @@ pub fn panel_button(rect: Rect, label: &str, pointer: Pointer) -> bool {
 enum Row {
     Toggle(&'static str, fn(&mut GameSettings) -> &mut bool),
     Flag(SettingsToggle),
+    /// `GameSettings::default_speed`, shown as a 1x-4x multiplier.
+    Speed,
     Number(
         &'static str,
         fn(&mut GameSettings) -> &mut f32,
@@ -287,6 +291,9 @@ impl SettingsPanel {
                 0.1,
             ));
         }
+        if features.default_speed {
+            rows.push(Row::Speed);
+        }
         rows.extend(toggles.iter().copied().map(Row::Flag));
         let count = ((rect.h - 112.0) / 76.0).floor().max(1.0) as usize;
         let pages = rows.len().div_ceil(count).max(1);
@@ -316,6 +323,7 @@ impl SettingsPanel {
                         session.draft.set_flag(toggle.key, !value);
                     }
                 }
+                Row::Speed => speed_row(area, &mut session.draft.default_speed, pointer),
                 Row::Number(label, field, min, max, step) => {
                     number_row(
                         area,
@@ -358,6 +366,28 @@ impl SettingsPanel {
             return SettingsPanelAction::Apply;
         }
         SettingsPanelAction::None
+    }
+}
+
+fn speed_row(rect: Rect, speed: &mut i32, pointer: Pointer) {
+    draw_text_centered_in_box(
+        &format!("New game speed: {}x", (*speed).max(1)),
+        rect.x + 52.0,
+        rect.y,
+        rect.w - 104.0,
+        rect.h,
+        18.0,
+        WHITE,
+    );
+    if panel_button(Rect::new(rect.x, rect.y, 48.0, rect.h), "−", pointer) {
+        *speed = (*speed - 1).clamp(1, 4);
+    }
+    if panel_button(
+        Rect::new(rect.right() - 48.0, rect.y, 48.0, rect.h),
+        "+",
+        pointer,
+    ) {
+        *speed = (*speed + 1).clamp(1, 4);
     }
 }
 
