@@ -30,6 +30,7 @@
 //! - [`timing`] - Cooldowns, timers, interval tickers, phase timelines
 //! - [`fx`] - Screen shake, screen fades, particles, floating text
 //! - [`settings`] - Shared user-settings model with persistence
+//! - [`menu`] - Shared Escape menu (resume/settings/exit), settings page and exit
 //! - [`achievements`] - Achievement registry with unlock tracking
 //! - [`debug`] - FPS / frame-time debug overlay
 //!
@@ -65,6 +66,7 @@ pub mod fx;
 pub mod image_composition;
 pub mod input;
 pub mod math;
+pub mod menu;
 #[cfg(feature = "net")]
 pub mod net;
 pub mod noise;

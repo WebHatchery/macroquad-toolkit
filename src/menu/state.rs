@@ -1,0 +1,223 @@
+//! Window-free menu state machine, so the open/close/Escape rules are testable.
+use super::MenuEvent;
+use crate::settings::{GameSettings, SettingsFeatures, SettingsPanel, SettingsSession};
+use macroquad::texture::Texture2D;
+use std::collections::VecDeque;
+
+/// Which page of the menu is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MenuView {
+    #[default]
+    Closed,
+    /// Resume / Settings / Exit to Menu / Exit Game.
+    Main,
+    /// The shared settings page.
+    Settings,
+}
+
+/// Entries of the main page, in display order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MainItem {
+    Resume,
+    Settings,
+    ExitToMenu,
+    ExitGame,
+}
+
+#[derive(Default)]
+pub(crate) struct MenuState {
+    installed: bool,
+    pub(crate) game_name: String,
+    pub(crate) features: SettingsFeatures,
+    settings: GameSettings,
+    defaults: GameSettings,
+    pub(crate) in_game: bool,
+    view: MenuView,
+    /// Where Cancel/Apply on the settings page goes back to.
+    return_to: MenuView,
+    pending: Option<MenuView>,
+    escape_pressed: bool,
+    escape_taken: bool,
+    pub(crate) events: VecDeque<MenuEvent>,
+    pub(crate) selected: usize,
+    pub(crate) session: Option<SettingsSession>,
+    pub(crate) panel: SettingsPanel,
+    pub(crate) snapshot: Option<Texture2D>,
+    pub(crate) error: Option<String>,
+}
+
+impl MenuState {
+    pub(crate) fn install(
+        &mut self,
+        game_name: &str,
+        mut features: SettingsFeatures,
+        settings: GameSettings,
+        defaults: GameSettings,
+    ) {
+        // Volume controls are part of the shared page whether or not the game
+        // has sound yet, so players always find the same settings.
+        features.audio = true;
+        self.installed = true;
+        self.game_name = game_name.to_string();
+        self.features = features;
+        self.settings = settings;
+        self.defaults = defaults;
+    }
+
+    pub(crate) fn settings(&self) -> &GameSettings {
+        &self.settings
+    }
+
+    pub(crate) fn view(&self) -> MenuView {
+        self.view
+    }
+
+    pub(crate) fn main_items(&self) -> Vec<MainItem> {
+        let mut items = vec![MainItem::Resume, MainItem::Settings];
+        if self.in_game {
+            items.push(MainItem::ExitToMenu);
+        }
+        items.push(MainItem::ExitGame);
+        items
+    }
+
+    pub(crate) fn request(&mut self, view: MenuView) {
+        if !self.installed || view == MenuView::Closed {
+            return;
+        }
+        if self.view == MenuView::Closed {
+            self.pending = Some(view);
+        } else {
+            // Already showing over a frozen frame: just switch pages.
+            self.show(view);
+        }
+    }
+
+    pub(crate) fn take_escape(&mut self, pressed: bool) -> bool {
+        if pressed && !self.escape_taken {
+            self.escape_taken = true;
+            return true;
+        }
+        false
+    }
+
+    /// Returns whether the menu is open for this frame (the game skips it).
+    pub(crate) fn begin(&mut self, escape: bool) -> bool {
+        self.escape_pressed = escape;
+        self.escape_taken = false;
+        if self.view != MenuView::Closed && escape {
+            self.escape_taken = true;
+            self.back();
+        }
+        self.view != MenuView::Closed
+    }
+
+    /// Returns true when the menu opened at the end of this frame.
+    pub(crate) fn end(&mut self) -> bool {
+        if !self.installed || self.view != MenuView::Closed {
+            self.pending = None;
+            return false;
+        }
+        let wanted = self
+            .pending
+            .take()
+            .or_else(|| (self.escape_pressed && !self.escape_taken).then_some(MenuView::Main));
+        self.escape_pressed = false;
+        match wanted {
+            Some(view) => {
+                self.show(view);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn show(&mut self, view: MenuView) {
+        self.selected = 0;
+        self.error = None;
+        match view {
+            MenuView::Settings => {
+                self.return_to = MenuView::Closed;
+                self.open_settings_page();
+            }
+            other => self.view = other,
+        }
+    }
+
+    fn open_settings_page(&mut self) {
+        self.session = Some(SettingsSession::new(
+            self.settings.clone(),
+            self.defaults.clone(),
+        ));
+        self.panel = SettingsPanel::default();
+        self.view = MenuView::Settings;
+    }
+
+    /// Escape / Cancel: settings page goes back, main page resumes.
+    pub(crate) fn back(&mut self) {
+        match self.view {
+            MenuView::Settings => self.leave_settings(),
+            _ => self.close(),
+        }
+    }
+
+    pub(crate) fn close(&mut self) {
+        self.view = MenuView::Closed;
+        self.session = None;
+        self.snapshot = None;
+        self.error = None;
+    }
+
+    fn leave_settings(&mut self) {
+        self.session = None;
+        self.error = None;
+        if self.return_to == MenuView::Closed {
+            self.close();
+        } else {
+            self.view = self.return_to;
+        }
+    }
+
+    /// Activate a main-page entry. Returns true when the game should quit.
+    pub(crate) fn activate(&mut self, item: MainItem) -> bool {
+        match item {
+            MainItem::Resume => self.close(),
+            MainItem::Settings => {
+                self.return_to = MenuView::Main;
+                self.open_settings_page();
+            }
+            MainItem::ExitToMenu => {
+                self.close();
+                self.events.push_back(MenuEvent::ExitToMenu);
+            }
+            MainItem::ExitGame => return true,
+        }
+        false
+    }
+
+    /// Persist the draft with `save`; on success adopt it and leave the page.
+    pub(crate) fn apply_with(
+        &mut self,
+        save: impl FnOnce(&GameSettings) -> Result<(), String>,
+    ) -> Option<GameSettings> {
+        let session = self.session.as_mut()?;
+        match session.commit_with(save) {
+            Ok(()) => {
+                let applied = session.draft.clone();
+                self.settings = applied.clone();
+                self.events
+                    .push_back(MenuEvent::SettingsApplied(applied.clone()));
+                self.leave_settings();
+                Some(applied)
+            }
+            Err(error) => {
+                self.error = Some(format!("Could not save settings: {error}"));
+                None
+            }
+        }
+    }
+
+    pub(crate) fn cancel_settings(&mut self) {
+        self.leave_settings();
+    }
+}
