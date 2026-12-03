@@ -379,7 +379,7 @@ fn speed_row(rect: Rect, speed: &mut i32, pointer: Pointer) {
         18.0,
         WHITE,
     );
-    if panel_button(Rect::new(rect.x, rect.y, 48.0, rect.h), "−", pointer) {
+    if panel_button(Rect::new(rect.x, rect.y, 48.0, rect.h), "-", pointer) {
         *speed = (*speed - 1).clamp(1, 4);
     }
     if panel_button(
@@ -410,7 +410,7 @@ pub fn number_row(
         18.0,
         WHITE,
     );
-    if panel_button(Rect::new(rect.x, rect.y, 48.0, rect.h), "−", pointer) {
+    if panel_button(Rect::new(rect.x, rect.y, 48.0, rect.h), "-", pointer) {
         *value = (*value - step).clamp(min, max);
     }
     if panel_button(
