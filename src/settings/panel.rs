@@ -14,7 +14,10 @@ pub struct SettingsFeatures {
     pub ui_scale: bool,
     pub text_scale: bool,
     pub effects: bool,
+    /// Autosave on/off.
     pub autosave: bool,
+    /// Autosave cadence in seconds, for games that autosave on a timer.
+    pub autosave_interval: bool,
     pub controls: bool,
     pub controller: bool,
     pub camera: bool,
@@ -183,6 +186,8 @@ impl SettingsPanel {
         }
         if features.autosave {
             rows.push(Row::Toggle("Autosave", |s| &mut s.autosave_enabled));
+        }
+        if features.autosave_interval {
             rows.push(Row::Number(
                 "Save interval (seconds)",
                 |s| &mut s.autosave_interval,
