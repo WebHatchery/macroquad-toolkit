@@ -7,13 +7,14 @@ extern "C" {
     fn page_exit_extern();
 }
 
-/// Exit the game. Native builds close the window; browser builds return to
-/// the WebHatchery games list (or just leave fullscreen inside an embed).
+/// Exit the game. Native builds request a window close (so a game that called
+/// `prevent_quit` still gets its final save); browser builds return to the
+/// WebHatchery games list (or just leave fullscreen inside an embed).
 pub fn quit_game() {
     #[cfg(target_arch = "wasm32")]
     unsafe {
         page_exit_extern();
     }
     #[cfg(not(target_arch = "wasm32"))]
-    macroquad::miniquad::window::order_quit();
+    macroquad::miniquad::window::request_quit();
 }
