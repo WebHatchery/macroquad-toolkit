@@ -127,3 +127,28 @@ fn uninstalled_menu_never_opens() {
     menu.request(MenuView::Main);
     assert!(!menu.end());
 }
+
+#[test]
+fn pause_actions_appear_in_game_and_report_their_id() {
+    let mut menu = installed();
+    menu.actions = vec![super::PauseAction {
+        id: "save",
+        label: "Save Game",
+    }];
+    assert!(!menu.main_items().contains(&MainItem::Custom(0)));
+    menu.in_game = true;
+    assert_eq!(menu.main_items()[2], MainItem::Custom(0));
+    menu.begin(true);
+    menu.end();
+    menu.activate(MainItem::Custom(0));
+    assert_eq!(menu.view(), MenuView::Closed);
+    assert_eq!(menu.events.pop_front(), Some(MenuEvent::Action("save")));
+}
+
+#[test]
+fn game_flags_default_until_saved() {
+    let mut settings = GameSettings::default();
+    assert!(settings.flag("quiet_hud", true));
+    settings.set_flag("quiet_hud", false);
+    assert!(!settings.flag("quiet_hud", true));
+}

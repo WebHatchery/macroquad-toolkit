@@ -19,6 +19,16 @@ pub struct SettingsFeatures {
     pub controller: bool,
     pub camera: bool,
     pub camera_rotation: bool,
+    /// Frame-rate counter toggle (`GameSettings::show_fps`).
+    pub show_fps: bool,
+}
+
+/// A game-specific on/off row stored in `GameSettings::flags[key]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsToggle {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub default: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +66,7 @@ pub fn panel_button(rect: Rect, label: &str, pointer: Pointer) -> bool {
 
 enum Row {
     Toggle(&'static str, fn(&mut GameSettings) -> &mut bool),
+    Flag(SettingsToggle),
     Number(
         &'static str,
         fn(&mut GameSettings) -> &mut f32,
@@ -75,6 +86,18 @@ impl SettingsPanel {
         pointer: Pointer,
         session: &mut SettingsSession,
         features: SettingsFeatures,
+    ) -> SettingsPanelAction {
+        self.draw_with(rect, pointer, session, features, &[])
+    }
+
+    /// [`draw`](Self::draw) plus game-specific toggles after the shared rows.
+    pub fn draw_with(
+        &mut self,
+        rect: Rect,
+        pointer: Pointer,
+        session: &mut SettingsSession,
+        features: SettingsFeatures,
+        toggles: &[SettingsToggle],
     ) -> SettingsPanelAction {
         let mut rows = Vec::new();
         if features.audio {
@@ -150,6 +173,9 @@ impl SettingsPanel {
                 3.0,
                 0.1,
             ));
+        }
+        if features.show_fps {
+            rows.push(Row::Toggle("Show FPS", |s| &mut s.show_fps));
         }
         if features.effects {
             rows.push(Row::Toggle("Screen shake", |s| &mut s.screen_shake));
@@ -256,6 +282,7 @@ impl SettingsPanel {
                 0.1,
             ));
         }
+        rows.extend(toggles.iter().copied().map(Row::Flag));
         let count = ((rect.h - 112.0) / 76.0).floor().max(1.0) as usize;
         let pages = rows.len().div_ceil(count).max(1);
         self.page = self.page.min(pages - 1);
@@ -275,6 +302,13 @@ impl SettingsPanel {
                         pointer,
                     ) {
                         *value = !*value;
+                    }
+                }
+                Row::Flag(toggle) => {
+                    let value = session.draft.flag(toggle.key, toggle.default);
+                    let text = format!("{}: {}", toggle.label, if value { "On" } else { "Off" });
+                    if panel_button(area, &text, pointer) {
+                        session.draft.set_flag(toggle.key, !value);
                     }
                 }
                 Row::Number(label, field, min, max, step) => {

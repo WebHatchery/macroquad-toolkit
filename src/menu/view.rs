@@ -16,7 +16,13 @@ const FOCUS: Color = Color::new(1.0, 0.82, 0.35, 1.0);
 /// left to the game, so the menu never overrides a game's own UI scale or
 /// knocks a browser out of fullscreen.
 pub(crate) fn apply_runtime(settings: &GameSettings, features: SettingsFeatures) {
-    if features.fullscreen {
+    apply_runtime_ex(settings, features, true);
+}
+
+/// `gesture`: browsers refuse fullscreen without a user gesture, so a saved
+/// fullscreen preference is applied at startup only natively.
+pub(crate) fn apply_runtime_ex(settings: &GameSettings, features: SettingsFeatures, gesture: bool) {
+    if features.fullscreen && (gesture || !cfg!(target_arch = "wasm32")) {
         macroquad::window::set_fullscreen(settings.fullscreen);
     }
     if features.ui_scale {
@@ -92,6 +98,9 @@ fn card(rect: Rect, title: &str) {
 
 fn label(item: MainItem) -> &'static str {
     match item {
+        MainItem::Custom(index) => {
+            with(|menu| menu.actions.get(index).map_or("", |action| action.label))
+        }
         MainItem::Resume => "Resume",
         MainItem::Settings => "Settings",
         MainItem::ExitToMenu => "Exit to Menu",
@@ -159,9 +168,10 @@ fn draw_settings(sw: f32, sh: f32, pointer: Pointer) {
     );
     let action = with(|menu| {
         let features = menu.features;
+        let toggles = menu.toggles.clone();
         let mut panel = std::mem::take(&mut menu.panel);
         let action = match menu.session.as_mut() {
-            Some(session) => panel.draw(body, pointer, session, features),
+            Some(session) => panel.draw_with(body, pointer, session, features, &toggles),
             None => SettingsPanelAction::Cancel,
         };
         menu.panel = panel;

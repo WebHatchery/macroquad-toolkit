@@ -1,6 +1,9 @@
 //! Window-free menu state machine, so the open/close/Escape rules are testable.
 use super::MenuEvent;
-use crate::settings::{GameSettings, SettingsFeatures, SettingsPanel, SettingsSession};
+use super::PauseAction;
+use crate::settings::{
+    GameSettings, SettingsFeatures, SettingsPanel, SettingsSession, SettingsToggle,
+};
 use macroquad::texture::Texture2D;
 use std::collections::VecDeque;
 
@@ -20,6 +23,8 @@ pub enum MenuView {
 pub(crate) enum MainItem {
     Resume,
     Settings,
+    /// A game-supplied entry (index into `actions`), shown while in game.
+    Custom(usize),
     ExitToMenu,
     ExitGame,
 }
@@ -29,6 +34,8 @@ pub(crate) struct MenuState {
     installed: bool,
     pub(crate) game_name: String,
     pub(crate) features: SettingsFeatures,
+    pub(crate) toggles: Vec<SettingsToggle>,
+    pub(crate) actions: Vec<PauseAction>,
     settings: GameSettings,
     defaults: GameSettings,
     pub(crate) in_game: bool,
@@ -75,6 +82,7 @@ impl MenuState {
     pub(crate) fn main_items(&self) -> Vec<MainItem> {
         let mut items = vec![MainItem::Resume, MainItem::Settings];
         if self.in_game {
+            items.extend((0..self.actions.len()).map(MainItem::Custom));
             items.push(MainItem::ExitToMenu);
         }
         items.push(MainItem::ExitGame);
@@ -189,6 +197,13 @@ impl MenuState {
             MainItem::ExitToMenu => {
                 self.close();
                 self.events.push_back(MenuEvent::ExitToMenu);
+            }
+            MainItem::Custom(index) => {
+                if let Some(action) = self.actions.get(index) {
+                    let id = action.id;
+                    self.close();
+                    self.events.push_back(MenuEvent::Action(id));
+                }
             }
             MainItem::ExitGame => return true,
         }

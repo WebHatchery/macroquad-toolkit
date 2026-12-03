@@ -48,7 +48,7 @@ mod view;
 pub use exit::quit_game;
 pub use state::MenuView;
 
-use crate::settings::{GameSettings, SettingsFeatures};
+use crate::settings::{GameSettings, SettingsFeatures, SettingsToggle};
 use macroquad::prelude::*;
 use state::MenuState;
 use std::cell::RefCell;
@@ -61,6 +61,17 @@ pub enum MenuEvent {
     /// New settings were saved. Display, UI scale and effect preferences are
     /// already applied; games apply audio volumes (or anything else they own).
     SettingsApplied(GameSettings),
+    /// A game-supplied pause entry ([`set_pause_actions`]) was chosen; the
+    /// menu has closed. Carries the entry's `id`.
+    Action(&'static str),
+}
+
+/// A game-specific pause-menu entry such as "Save Game", listed between
+/// Settings and Exit to Menu while a run is in progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PauseAction {
+    pub id: &'static str,
+    pub label: &'static str,
 }
 
 thread_local! {
@@ -88,8 +99,21 @@ pub fn install_with_defaults(
     let saved =
         GameSettings::load_with_defaults(game_name, &defaults).unwrap_or_else(|_| defaults.clone());
     with(|menu| menu.install(game_name, features, saved.clone(), defaults));
-    view::apply_runtime(&saved, with(|menu| menu.features));
+    view::apply_runtime_ex(&saved, with(|menu| menu.features), false);
     saved
+}
+
+/// Game-specific on/off rows for the settings page, stored in
+/// `GameSettings::flags`. Call after [`install`].
+pub fn set_toggles(toggles: &[SettingsToggle]) {
+    with(|menu| menu.toggles = toggles.to_vec());
+}
+
+/// Game-specific pause entries (Save, Load, ...). Shown only while
+/// [`set_in_game`] is true; choosing one closes the menu and sends
+/// [`MenuEvent::Action`].
+pub fn set_pause_actions(actions: &[PauseAction]) {
+    with(|menu| menu.actions = actions.to_vec());
 }
 
 /// The committed settings (what was last applied).
