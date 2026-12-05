@@ -14,11 +14,26 @@ pub struct SettingsFeatures {
     pub ui_scale: bool,
     pub text_scale: bool,
     pub effects: bool,
+    /// Autosave on/off.
     pub autosave: bool,
+    /// Autosave cadence in seconds, for games that autosave on a timer.
+    pub autosave_interval: bool,
     pub controls: bool,
     pub controller: bool,
     pub camera: bool,
     pub camera_rotation: bool,
+    /// Frame-rate counter toggle (`GameSettings::show_fps`).
+    pub show_fps: bool,
+    /// Simulation speed a new run starts at (`GameSettings::default_speed`).
+    pub default_speed: bool,
+}
+
+/// A game-specific on/off row stored in `GameSettings::flags[key]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsToggle {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub default: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +71,9 @@ pub fn panel_button(rect: Rect, label: &str, pointer: Pointer) -> bool {
 
 enum Row {
     Toggle(&'static str, fn(&mut GameSettings) -> &mut bool),
+    Flag(SettingsToggle),
+    /// `GameSettings::default_speed`, shown as a 1x-4x multiplier.
+    Speed,
     Number(
         &'static str,
         fn(&mut GameSettings) -> &mut f32,
@@ -75,6 +93,18 @@ impl SettingsPanel {
         pointer: Pointer,
         session: &mut SettingsSession,
         features: SettingsFeatures,
+    ) -> SettingsPanelAction {
+        self.draw_with(rect, pointer, session, features, &[])
+    }
+
+    /// [`draw`](Self::draw) plus game-specific toggles after the shared rows.
+    pub fn draw_with(
+        &mut self,
+        rect: Rect,
+        pointer: Pointer,
+        session: &mut SettingsSession,
+        features: SettingsFeatures,
+        toggles: &[SettingsToggle],
     ) -> SettingsPanelAction {
         let mut rows = Vec::new();
         if features.audio {
@@ -151,12 +181,17 @@ impl SettingsPanel {
                 0.1,
             ));
         }
+        if features.show_fps {
+            rows.push(Row::Toggle("Show FPS", |s| &mut s.show_fps));
+        }
         if features.effects {
             rows.push(Row::Toggle("Screen shake", |s| &mut s.screen_shake));
             rows.push(Row::Toggle("Reduced motion", |s| &mut s.reduced_motion));
         }
         if features.autosave {
             rows.push(Row::Toggle("Autosave", |s| &mut s.autosave_enabled));
+        }
+        if features.autosave_interval {
             rows.push(Row::Number(
                 "Save interval (seconds)",
                 |s| &mut s.autosave_interval,
@@ -256,6 +291,10 @@ impl SettingsPanel {
                 0.1,
             ));
         }
+        if features.default_speed {
+            rows.push(Row::Speed);
+        }
+        rows.extend(toggles.iter().copied().map(Row::Flag));
         let count = ((rect.h - 112.0) / 76.0).floor().max(1.0) as usize;
         let pages = rows.len().div_ceil(count).max(1);
         self.page = self.page.min(pages - 1);
@@ -277,6 +316,14 @@ impl SettingsPanel {
                         *value = !*value;
                     }
                 }
+                Row::Flag(toggle) => {
+                    let value = session.draft.flag(toggle.key, toggle.default);
+                    let text = format!("{}: {}", toggle.label, if value { "On" } else { "Off" });
+                    if panel_button(area, &text, pointer) {
+                        session.draft.set_flag(toggle.key, !value);
+                    }
+                }
+                Row::Speed => speed_row(area, &mut session.draft.default_speed, pointer),
                 Row::Number(label, field, min, max, step) => {
                     number_row(
                         area,
@@ -322,6 +369,28 @@ impl SettingsPanel {
     }
 }
 
+fn speed_row(rect: Rect, speed: &mut i32, pointer: Pointer) {
+    draw_text_centered_in_box(
+        &format!("New game speed: {}x", (*speed).max(1)),
+        rect.x + 52.0,
+        rect.y,
+        rect.w - 104.0,
+        rect.h,
+        18.0,
+        WHITE,
+    );
+    if panel_button(Rect::new(rect.x, rect.y, 48.0, rect.h), "-", pointer) {
+        *speed = (*speed - 1).clamp(1, 4);
+    }
+    if panel_button(
+        Rect::new(rect.right() - 48.0, rect.y, 48.0, rect.h),
+        "+",
+        pointer,
+    ) {
+        *speed = (*speed + 1).clamp(1, 4);
+    }
+}
+
 /// Numeric adjustment with explicit tap targets, actual values, and bounds.
 pub fn number_row(
     rect: Rect,
@@ -341,7 +410,7 @@ pub fn number_row(
         18.0,
         WHITE,
     );
-    if panel_button(Rect::new(rect.x, rect.y, 48.0, rect.h), "−", pointer) {
+    if panel_button(Rect::new(rect.x, rect.y, 48.0, rect.h), "-", pointer) {
         *value = (*value - step).clamp(min, max);
     }
     if panel_button(

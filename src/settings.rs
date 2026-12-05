@@ -20,7 +20,9 @@ use crate::ui::{sanitize_ui_scale, set_ui_scale, set_ui_text_scale};
 mod panel;
 mod preview;
 mod session;
-pub use panel::{number_row, panel_button, SettingsFeatures, SettingsPanel, SettingsPanelAction};
+pub use panel::{
+    number_row, panel_button, SettingsFeatures, SettingsPanel, SettingsPanelAction, SettingsToggle,
+};
 pub use preview::DisplayPreview;
 pub use session::SettingsSession;
 
@@ -92,6 +94,9 @@ pub struct GameSettings {
     pub reduced_motion: bool,
     /// Supplementary keyboard labels. Touch actions remain the primary path.
     pub key_bindings: BTreeMap<String, String>,
+    /// Game-specific on/off preferences shown on the shared settings page
+    /// through [`SettingsToggle`] rows. Read with [`flag`](Self::flag).
+    pub flags: BTreeMap<String, bool>,
 }
 
 impl Default for GameSettings {
@@ -119,6 +124,7 @@ impl Default for GameSettings {
                 ("pause".to_string(), "Space".to_string()),
                 ("help".to_string(), "F1".to_string()),
             ]),
+            flags: BTreeMap::new(),
         }
     }
 }
@@ -160,6 +166,16 @@ impl GameSettings {
         let mut settings = self.clone();
         settings.sanitize();
         save_json_key(game_name, SETTINGS_KEY, &settings)
+    }
+
+    /// A game-specific toggle, or `default` when it was never saved.
+    pub fn flag(&self, key: &str, default: bool) -> bool {
+        self.flags.get(key).copied().unwrap_or(default)
+    }
+
+    /// Set a game-specific toggle.
+    pub fn set_flag(&mut self, key: &str, value: bool) {
+        self.flags.insert(key.to_string(), value);
     }
 
     /// Effective SFX volume: master x sfx.

@@ -2,7 +2,7 @@
 use std::cell::Cell;
 
 use super::VirtualUi;
-use macroquad::prelude::{screen_height, screen_width};
+use macroquad::prelude::{screen_height, screen_width, vec2, Vec2};
 
 pub const MIN_UI_SCALE: f32 = 0.75;
 pub const MAX_UI_SCALE: f32 = 2.0;
@@ -26,6 +26,65 @@ pub fn set_ui_scale(scale: f32) {
 
 pub fn ui_scale() -> f32 {
     UI_SCALE.with(Cell::get)
+}
+
+/// Full-window fitting policy for games that lay out content against the viewport.
+#[derive(Debug, Clone, Copy)]
+pub struct ScreenFit {
+    one_to_one_min: Vec2,
+    one_to_one_max: Vec2,
+    minimum_auto_scale: f32,
+}
+
+impl ScreenFit {
+    /// Use one window pixel per layout unit between 1280×720 and 1920×1080.
+    /// Small windows shrink to 85%, then leave further compaction to the game.
+    pub const FULL_HD: Self = Self::new(vec2(1280.0, 720.0), vec2(1920.0, 1080.0), 0.85);
+
+    /// Set the two ends of the one-to-one range and the floor for automatic
+    /// scaling. The limiting window dimension controls both axes.
+    ///
+    /// Panics if sizes are non-finite, non-positive, or out of order, or if
+    /// the floor is outside (0, 1].
+    pub const fn new(one_to_one_min: Vec2, one_to_one_max: Vec2, minimum_auto_scale: f32) -> Self {
+        assert!(one_to_one_min.x > 0.0 && one_to_one_min.y > 0.0);
+        assert!(one_to_one_max.x.is_finite() && one_to_one_max.y.is_finite());
+        assert!(one_to_one_max.x >= one_to_one_min.x && one_to_one_max.y >= one_to_one_min.y);
+        assert!(minimum_auto_scale > 0.0 && minimum_auto_scale <= 1.0);
+        Self {
+            one_to_one_min,
+            one_to_one_max,
+            minimum_auto_scale,
+        }
+    }
+
+    /// Fit the current window and apply the toolkit's UI scale preference on top.
+    /// Call once per frame to keep drawing and input aligned after a resize.
+    pub fn viewport(self) -> VirtualUi {
+        self.for_window_size(vec2(screen_width(), screen_height()), ui_scale())
+    }
+
+    /// Fit an explicit window size in logical screen pixels, such as browser
+    /// CSS pixels. The preference multiplies the automatic scale. Games own
+    /// their compact layout, scrolling, or minimum viewport guard.
+    pub fn for_window_size(self, window_size: Vec2, preference_scale: f32) -> VirtualUi {
+        let size = if window_size.is_finite() {
+            window_size.max(Vec2::ONE)
+        } else {
+            Vec2::ONE
+        };
+        let small_window_fit = (size / self.one_to_one_min).min_element();
+        let large_window_fit = (size / self.one_to_one_max).min_element();
+        let automatic_scale =
+            small_window_fit.clamp(self.minimum_auto_scale, 1.0) * large_window_fit.max(1.0);
+        let scale = automatic_scale * sanitize_ui_scale(preference_scale);
+        VirtualUi {
+            logical_width: size.x / scale,
+            logical_height: size.y / scale,
+            scale,
+            offset: Vec2::ZERO,
+        }
+    }
 }
 
 impl VirtualUi {

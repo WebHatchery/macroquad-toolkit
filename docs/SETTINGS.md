@@ -54,6 +54,30 @@ save first, then `confirm`; on save failure or menu exit call `revert`. Never
 discard an active preview without reverting. The host retains ownership of the
 window and event loop; the toolkit does not create a competing runtime.
 
+## Screen fitting
+
+Use `ScreenFit::FULL_HD` for a HUD that reflows as the window grows. It follows
+the 1280×720 to 1920×1080 one-to-one range and scales proportionally at larger
+sizes. At smaller sizes it shrinks to 85%, then the game handles further
+compaction. `ScreenFit::new` accepts different thresholds and a scale floor.
+The active `GameSettings::ui_scale` preference multiplies the automatic scale.
+
+```rust
+use macroquad_toolkit::ui::{end_virtual_ui_frame, Pointer, ScreenFit};
+
+let viewport = ScreenFit::FULL_HD.viewport();
+viewport.begin();
+let pointer = Pointer::read(|point| viewport.screen_to_ui(point));
+// Draw against viewport.logical_width and viewport.logical_height.
+// Use pointer for hit testing and viewport.scale for touch areas and drag deltas.
+end_virtual_ui_frame();
+```
+
+Keep a visible recovery path if the viewport is too small for the current
+layout, including when a player increases the UI scale. Check both the actual
+browser canvas and the native window. Fixed-resolution games can continue
+using `VirtualUi::new` with their design dimensions.
+
 ## Audio and effects
 
 Use `audio.play_group(id, AudioGroup::Music, gain, true)` for looping music and

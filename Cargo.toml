@@ -8,7 +8,7 @@ edition = "2021"
 default = []
 db = ["dep:sqlx", "dep:async-std"]
 net = ["dep:quad-net"]
-analytics = ["net"]
+analytics = ["net", "dep:getrandom"]
 
 [dependencies]
 macroquad = "=0.4.16"
@@ -30,4 +30,5 @@ quad-net = { version = "0.1.2", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ureq = "2.0"
+getrandom = { version = "0.2", optional = true }
 
