@@ -184,7 +184,7 @@ pub async fn prepare_capture_surface(prefix: &str) -> Result<(), String> {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = prefix;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
