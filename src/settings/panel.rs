@@ -107,6 +107,9 @@ impl SettingsPanel {
         toggles: &[SettingsToggle],
     ) -> SettingsPanelAction {
         let mut rows = Vec::new();
+        if features.fullscreen {
+            rows.push(Row::Toggle("Fullscreen", |s| &mut s.fullscreen));
+        }
         if features.audio {
             rows.push(Row::Number(
                 "Master volume",
@@ -159,9 +162,6 @@ impl SettingsPanel {
                 1.0,
                 0.05,
             ));
-        }
-        if features.fullscreen {
-            rows.push(Row::Toggle("Fullscreen", |s| &mut s.fullscreen));
         }
         if features.ui_scale {
             rows.push(Row::Number(
