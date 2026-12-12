@@ -39,6 +39,7 @@ pub(crate) struct MenuState {
     pub(crate) toggles: Vec<SettingsToggle>,
     pub(crate) actions: Vec<PauseAction>,
     pub(crate) menu_actions: Vec<PauseAction>,
+    pub(crate) settings_page: Option<PauseAction>,
     settings: GameSettings,
     defaults: GameSettings,
     pub(crate) in_game: bool,
@@ -67,6 +68,7 @@ impl MenuState {
         // Volume controls are part of the shared page whether or not the game
         // has sound yet, so players always find the same settings.
         features.audio = true;
+        self.settings_page = None;
         self.installed = true;
         self.game_name = game_name.to_string();
         self.features = features;
@@ -153,11 +155,29 @@ impl MenuState {
         self.error = None;
         match view {
             MenuView::Settings => {
-                self.return_to = MenuView::Closed;
-                self.open_settings_page();
+                if self.session.is_some() {
+                    self.view = MenuView::Settings;
+                } else {
+                    self.return_to = MenuView::Closed;
+                    self.open_settings_page();
+                }
             }
             other => self.view = other,
         }
+    }
+
+    pub(crate) fn visit_page(&mut self, page: PauseAction) {
+        self.view = MenuView::Closed;
+        self.snapshot = None;
+        self.events.push_back(MenuEvent::Action(page.id));
+    }
+
+    pub(crate) fn resume_settings(&mut self) -> bool {
+        if self.view != MenuView::Closed || self.session.is_none() {
+            return false;
+        }
+        self.request(MenuView::Settings);
+        true
     }
 
     fn open_settings_page(&mut self) {

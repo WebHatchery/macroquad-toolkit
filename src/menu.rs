@@ -5,7 +5,7 @@
 //! - **Escape opens a menu** with Resume, Settings, Exit to Menu (only while
 //!   a run is in progress) and Exit Game, plus any game entries registered
 //!   with [`set_menu_actions`] (always) or [`set_pause_actions`] (in game).
-//! - **One settings page** — the toolkit [`SettingsPanel`] — with volume
+//! - **One settings page** — the toolkit [`SettingsPanel`](crate::settings::SettingsPanel) — with volume
 //!   controls always present, even in games that have no audio yet.
 //! - **An exit path** for title screens: [`quit_game`].
 //!
@@ -109,6 +109,19 @@ pub fn install_with_defaults(
 /// `GameSettings::flags`. Call after [`install`].
 pub fn set_toggles(toggles: &[SettingsToggle]) {
     with(|menu| menu.toggles = toggles.to_vec());
+}
+
+/// Offer a game-owned detail page inside the common settings editor.
+/// Handle its [`MenuEvent::Action`] and call [`return_to_settings`] when done.
+/// The common draft and the original return destination survive the detour.
+pub fn set_settings_page(page: PauseAction) {
+    with(|menu| menu.settings_page = Some(page));
+}
+
+/// Resume the common editor after closing a game-owned detail page.
+/// Returns false when the game opened the detail page independently.
+pub fn return_to_settings() -> bool {
+    with(|menu| menu.resume_settings())
 }
 
 /// Game-specific pause entries (Save, Load, ...). Shown only while

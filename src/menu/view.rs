@@ -165,11 +165,26 @@ fn draw_settings(sw: f32, sh: f32, pointer: Pointer) {
     card(rect, "Settings");
     let error = with(|menu| menu.error.clone());
     let footer = if error.is_some() { 30.0 } else { 0.0 };
+    let mut top = 56.0;
+    if let Some(page) = with(|menu| menu.settings_page) {
+        let x = rect.x + 16.0;
+        let y = rect.y + top;
+        let width = rect.w - 32.0;
+        let general = width * 0.36;
+        draw_text_centered_in_box("General", x, y, general, 44.0, 18.0, FOCUS);
+        draw_rectangle(x, y + 41.0, general, 3.0, FOCUS);
+        let button = Rect::new(x + general + 8.0, y, width - general - 8.0, 44.0);
+        if panel_button(button, page.label, pointer) {
+            with(|menu| menu.visit_page(page));
+            return;
+        }
+        top += 52.0;
+    }
     let body = Rect::new(
         rect.x + 16.0,
-        rect.y + 56.0,
+        rect.y + top,
         rect.w - 32.0,
-        rect.h - 72.0 - footer,
+        rect.h - top - 16.0 - footer,
     );
     let action = with(|menu| {
         let features = menu.features;
