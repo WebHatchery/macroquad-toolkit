@@ -5,7 +5,7 @@
 //! - **Escape opens a menu** with Resume, Settings, Exit to Menu (only while
 //!   a run is in progress) and Exit Game, plus any game entries registered
 //!   with [`set_menu_actions`] (always) or [`set_pause_actions`] (in game).
-//! - **One settings page** — the toolkit [`SettingsPanel`](crate::settings::SettingsPanel) — with volume
+//! - **One full-window settings page** — the toolkit [`SettingsPanel`](crate::settings::SettingsPanel) — with volume
 //!   controls always present, even in games that have no audio yet.
 //! - **An exit path** for title screens: [`quit_game`].
 //!
@@ -50,7 +50,7 @@ mod view;
 pub use exit::quit_game;
 pub use state::MenuView;
 
-use crate::settings::{GameSettings, SettingsFeatures, SettingsToggle};
+use crate::settings::{GameSettings, SettingsExtension, SettingsFeatures, SettingsToggle};
 use macroquad::prelude::*;
 use state::MenuState;
 use std::cell::RefCell;
@@ -111,8 +111,30 @@ pub fn set_toggles(toggles: &[SettingsToggle]) {
     with(|menu| menu.toggles = toggles.to_vec());
 }
 
-/// Offer a game-owned detail page inside the common settings editor.
-/// Handle its [`MenuEvent::Action`] and call [`return_to_settings`] when done.
+/// Add the game's own sections and tabs to the shared settings page, so players
+/// edit them with the common settings under one Apply. Call after [`install`],
+/// and again whenever the game changes one of these values itself.
+///
+/// After Apply the game receives [`MenuEvent::SettingsApplied`]; read the new
+/// values with [`settings_choice`], then use and save them.
+pub fn set_settings_extension(extension: SettingsExtension) {
+    with(|menu| menu.extension = extension);
+}
+
+/// The applied option index of a choice from [`set_settings_extension`].
+pub fn settings_choice(key: &str) -> Option<usize> {
+    with(|menu| menu.extension.value(key))
+}
+
+/// [`open_settings`] on a tab from [`set_settings_extension`]: 0 is General
+/// and 1 is the game's first tab.
+pub fn open_settings_tab(tab: usize) {
+    with(|menu| menu.request_tab(tab));
+}
+
+/// Offer a page the game draws itself, for controls that choices cannot
+/// express. Prefer [`set_settings_extension`], which stays in the shared page.
+/// Its tab leaves the shared page for the game's. Handle its [`MenuEvent::Action`] and call [`return_to_settings`] when done.
 /// The common draft and the original return destination survive the detour.
 pub fn set_settings_page(page: PauseAction) {
     with(|menu| menu.settings_page = Some(page));

@@ -17,14 +17,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::persistence::{load_json_key, save_json_key};
 use crate::ui::{sanitize_ui_scale, set_ui_scale, set_ui_text_scale};
 
+mod extension;
 mod panel;
 mod preview;
+mod rows;
 mod session;
+mod style;
+mod window;
+pub use extension::{SettingsChoice, SettingsExtension, SettingsSection, SettingsTab};
 pub use panel::{
     number_row, panel_button, SettingsFeatures, SettingsPanel, SettingsPanelAction, SettingsToggle,
 };
+pub(crate) use panel::{Draft, SettingsPage};
 pub use preview::DisplayPreview;
 pub use session::SettingsSession;
+pub use style::{menu_style, set_menu_style, MenuStyle};
+pub(crate) use window::draw_settings_window;
 
 /// Storage key used by [`GameSettings::load`] and [`GameSettings::save`].
 pub const SETTINGS_KEY: &str = "settings";

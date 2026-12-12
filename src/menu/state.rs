@@ -2,7 +2,8 @@
 use super::MenuEvent;
 use super::PauseAction;
 use crate::settings::{
-    GameSettings, SettingsFeatures, SettingsPanel, SettingsSession, SettingsToggle,
+    GameSettings, SettingsExtension, SettingsFeatures, SettingsPanel, SettingsSession,
+    SettingsToggle,
 };
 use macroquad::texture::Texture2D;
 use std::collections::VecDeque;
@@ -40,6 +41,14 @@ pub(crate) struct MenuState {
     pub(crate) actions: Vec<PauseAction>,
     pub(crate) menu_actions: Vec<PauseAction>,
     pub(crate) settings_page: Option<PauseAction>,
+    /// Game preferences shown on the settings page, as last applied.
+    pub(crate) extension: SettingsExtension,
+    /// Unsaved edits to `extension` while the page is open.
+    pub(crate) extension_draft: SettingsExtension,
+    /// Selected settings tab; 0 is General.
+    pub(crate) tab: usize,
+    /// Tab the next settings page opens on.
+    first_tab: usize,
     settings: GameSettings,
     defaults: GameSettings,
     pub(crate) in_game: bool,
@@ -69,6 +78,7 @@ impl MenuState {
         // has sound yet, so players always find the same settings.
         features.audio = true;
         self.settings_page = None;
+        self.extension = SettingsExtension::default();
         self.installed = true;
         self.game_name = game_name.to_string();
         self.features = features;
@@ -166,6 +176,16 @@ impl MenuState {
         }
     }
 
+    pub(crate) fn request_tab(&mut self, tab: usize) {
+        self.first_tab = tab;
+        self.request(MenuView::Settings);
+    }
+
+    pub(crate) fn select_tab(&mut self, tab: usize) {
+        self.tab = tab;
+        self.panel = SettingsPanel::default();
+    }
+
     pub(crate) fn visit_page(&mut self, page: PauseAction) {
         self.view = MenuView::Closed;
         self.snapshot = None;
@@ -185,7 +205,9 @@ impl MenuState {
             self.settings.clone(),
             self.defaults.clone(),
         ));
-        self.panel = SettingsPanel::default();
+        self.extension_draft = self.extension.clone();
+        let tab = std::mem::take(&mut self.first_tab);
+        self.select_tab(tab.min(self.extension.tabs.len()));
         self.view = MenuView::Settings;
     }
 
@@ -255,6 +277,7 @@ impl MenuState {
             Ok(()) => {
                 let applied = session.draft.clone();
                 self.settings = applied.clone();
+                self.extension = self.extension_draft.clone();
                 self.events
                     .push_back(MenuEvent::SettingsApplied(applied.clone()));
                 self.leave_settings();

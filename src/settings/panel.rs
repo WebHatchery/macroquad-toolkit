@@ -1,6 +1,8 @@
 //! Paginated, touch-first common settings panel in caller-supplied coordinates.
-use super::{GameSettings, SettingsSession};
-use crate::ui::{draw_text_centered_in_box, Pointer};
+use super::rows::{sections, NumberRow, Row, Section};
+use super::window::{settings_button, settings_heading, settings_label, settings_scale};
+use super::{menu_style, SettingsExtension, SettingsSession};
+use crate::ui::{draw_text_centered_in_box_ex, measure_text_size, Pointer, TextStyle};
 use macroquad::prelude::*;
 
 /// Only expose systems the game actually uses. All features are opt-in.
@@ -48,44 +50,106 @@ pub struct SettingsPanel {
     page: usize,
 }
 
-/// Shared touch button for settings extensions. Coordinates match `pointer`.
-pub fn panel_button(rect: Rect, label: &str, pointer: Pointer) -> bool {
-    draw_rectangle(
-        rect.x,
-        rect.y,
-        rect.w,
-        rect.h,
-        Color::new(0.16, 0.2, 0.28, 1.0),
-    );
-    draw_text_centered_in_box(
-        label,
-        rect.x + 4.0,
-        rect.y,
-        rect.w - 8.0,
-        rect.h,
-        18.0,
-        WHITE,
-    );
-    pointer.released && rect.contains(pointer.position)
+/// What one tab of the settings page shows. Tab 0 is General.
+#[derive(Clone, Copy)]
+pub(crate) struct SettingsPage<'a> {
+    pub(crate) tab: usize,
+    pub(crate) features: SettingsFeatures,
+    pub(crate) toggles: &'a [SettingsToggle],
 }
 
-enum Row {
-    Toggle(&'static str, fn(&mut GameSettings) -> &mut bool),
-    Flag(SettingsToggle),
-    /// `GameSettings::default_speed`, shown as a 1x-4x multiplier.
-    Speed,
-    Number(
-        &'static str,
-        fn(&mut GameSettings) -> &mut f32,
-        f32,
-        f32,
-        f32,
-    ),
+/// The unsaved edits a page works on.
+pub(crate) struct Draft<'a> {
+    pub(crate) session: &'a mut SettingsSession,
+    pub(crate) extension: &'a mut SettingsExtension,
+}
+
+impl Draft<'_> {
+    /// Defaults apply to the visible tab, not to edits the player cannot see.
+    fn reset(&mut self, tab: usize) {
+        if tab == 0 {
+            self.session.reset_defaults();
+        }
+        for choice in self.extension.choices_mut(tab) {
+            choice.value = choice.default;
+        }
+    }
+}
+
+/// Shared touch button for settings extensions. Coordinates match `pointer`.
+pub fn panel_button(rect: Rect, label: &str, pointer: Pointer) -> bool {
+    settings_button(rect, label, false, 1.0, pointer)
+}
+
+pub(super) fn styled_button(
+    rect: Rect,
+    label: &str,
+    pointer: Pointer,
+    text: TextStyle<'_>,
+    selected: bool,
+) -> bool {
+    let style = menu_style();
+    let fill = if pointer.hovering_over(rect) || pointer.pressing(rect) {
+        style.control_hover
+    } else {
+        style.control
+    };
+    draw_rectangle(rect.x, rect.y, rect.w, rect.h, fill);
+    if selected {
+        draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 4.0, style.accent);
+    }
+    draw_text_centered_in_box_ex(label, rect.x + 4.0, rect.y, rect.w - 8.0, rect.h, text);
+    pointer.released_on(rect)
+}
+
+/// One slot in a column: a section heading, or a row of that section.
+#[derive(Clone, Copy)]
+enum Cell {
+    Heading(usize),
+    Row(usize, usize),
+}
+
+/// Fill columns of `limit` slots, keeping a section whole when it fits one.
+/// Returns `None` when a section is too long and `split` is not allowed.
+fn flow(sections: &[Section], limit: usize, split: bool) -> Option<Vec<Vec<Cell>>> {
+    let mut columns: Vec<Vec<Cell>> = vec![Vec::new()];
+    for (index, section) in sections.iter().enumerate() {
+        let size = section.rows.len() + 1;
+        if size > limit && !split {
+            return None;
+        }
+        let used = columns.last().map_or(0, Vec::len);
+        // A long section may start here, but never with a heading alone.
+        let starts_here = used + size <= limit || (size > limit && used + 2 <= limit);
+        if used > 0 && !starts_here {
+            columns.push(Vec::new());
+        }
+        let cells = std::iter::once(Cell::Heading(index))
+            .chain((0..section.rows.len()).map(|row| Cell::Row(index, row)));
+        for cell in cells {
+            if columns.last().is_some_and(|column| column.len() >= limit) {
+                columns.push(Vec::new());
+            }
+            if let Some(column) = columns.last_mut() {
+                column.push(cell);
+            }
+        }
+    }
+    Some(columns)
+}
+
+/// Balance the sections over one page if they fit, otherwise fill pages.
+fn arrange(sections: &[Section], capacity: usize, per_page: usize) -> Vec<Vec<Cell>> {
+    (1..=capacity)
+        .find_map(|limit| flow(sections, limit, false).filter(|columns| columns.len() <= per_page))
+        .or_else(|| flow(sections, capacity, true))
+        .unwrap_or_default()
 }
 
 impl SettingsPanel {
     /// Draw after switching to the UI camera. Pass a rectangle at least
-    /// 320x300 logical pixels and a Pointer transformed into the same space.
+    /// 320x300 logical pixels and a Pointer transformed into the same space;
+    /// wide rectangles use two columns and larger text.
     /// Call `commit` on Apply, then apply runtime settings only on success.
     pub fn draw(
         &mut self,
@@ -106,293 +170,286 @@ impl SettingsPanel {
         features: SettingsFeatures,
         toggles: &[SettingsToggle],
     ) -> SettingsPanelAction {
-        let mut rows = Vec::new();
-        if features.fullscreen {
-            rows.push(Row::Toggle("Fullscreen", |s| &mut s.fullscreen));
+        let page = SettingsPage {
+            tab: 0,
+            features,
+            toggles,
+        };
+        let mut draft = Draft {
+            session,
+            extension: &mut SettingsExtension::default(),
+        };
+        self.draw_page((rect, settings_scale(rect)), pointer, &mut draft, page)
+    }
+
+    pub(crate) fn draw_page(
+        &mut self,
+        (rect, scale): (Rect, f32),
+        pointer: Pointer,
+        draft: &mut Draft<'_>,
+        content: SettingsPage<'_>,
+    ) -> SettingsPanelAction {
+        let sections = &sections(content, draft.extension);
+        let button_h = 48.0 * scale;
+        let pitch = 56.0 * scale;
+        let gap = 40.0 * scale;
+        let per_page = if rect.w >= 880.0 * scale { 2 } else { 1 };
+        // Wide windows page from the footer row; narrow ones need a second row.
+        let wide = rect.w >= 760.0 * scale;
+        let slots = |footer: f32| ((rect.h - footer) / pitch).floor().max(2.0) as usize;
+        let mut columns = arrange(sections, slots(pitch), per_page);
+        if columns.len() > per_page && !wide {
+            columns = arrange(sections, slots(pitch * 2.0), per_page);
         }
-        if features.audio {
-            rows.push(Row::Number(
-                "Master volume",
-                |s| &mut s.master_volume,
-                0.0,
-                1.0,
-                0.05,
-            ));
-            rows.push(Row::Number(
-                "Music volume",
-                |s| &mut s.music_volume,
-                0.0,
-                1.0,
-                0.05,
-            ));
-            rows.push(Row::Number(
-                "Sound effects",
-                |s| &mut s.sfx_volume,
-                0.0,
-                1.0,
-                0.05,
-            ));
-            rows.push(Row::Toggle("Mute in background", |s| {
-                &mut s.mute_when_unfocused
-            }));
-        }
-        if features.voice {
-            rows.push(Row::Number(
-                "Voice volume",
-                |s| &mut s.voice_volume,
-                0.0,
-                1.0,
-                0.05,
-            ));
-        }
-        if features.ui_audio {
-            rows.push(Row::Number(
-                "UI volume",
-                |s| &mut s.ui_volume,
-                0.0,
-                1.0,
-                0.05,
-            ));
-        }
-        if features.ambience {
-            rows.push(Row::Number(
-                "Ambience",
-                |s| &mut s.ambience_volume,
-                0.0,
-                1.0,
-                0.05,
-            ));
-        }
-        if features.ui_scale {
-            rows.push(Row::Number(
-                "UI scale",
-                |s| &mut s.ui_scale,
-                crate::ui::MIN_UI_SCALE,
-                crate::ui::MAX_UI_SCALE,
-                0.1,
-            ));
-        }
-        if features.text_scale {
-            rows.push(Row::Number(
-                "Text scale",
-                |s| &mut s.ui_text_scale,
-                0.5,
-                3.0,
-                0.1,
-            ));
-        }
-        if features.show_fps {
-            rows.push(Row::Toggle("Show FPS", |s| &mut s.show_fps));
-        }
-        if features.effects {
-            rows.push(Row::Toggle("Screen shake", |s| &mut s.screen_shake));
-            rows.push(Row::Toggle("Reduced motion", |s| &mut s.reduced_motion));
-        }
-        if features.autosave {
-            rows.push(Row::Toggle("Autosave", |s| &mut s.autosave_enabled));
-        }
-        if features.autosave_interval {
-            rows.push(Row::Number(
-                "Save interval (seconds)",
-                |s| &mut s.autosave_interval,
-                5.0,
-                600.0,
-                5.0,
-            ));
-        }
-        if features.controls {
-            rows.push(Row::Number(
-                "Mouse X sensitivity",
-                |s| &mut s.controls.mouse_sensitivity[0],
-                0.1,
-                5.0,
-                0.1,
-            ));
-            rows.push(Row::Number(
-                "Mouse Y sensitivity",
-                |s| &mut s.controls.mouse_sensitivity[1],
-                0.1,
-                5.0,
-                0.1,
-            ));
-            rows.push(Row::Toggle("Invert X", |s| &mut s.controls.invert_x));
-            rows.push(Row::Toggle("Invert Y", |s| &mut s.controls.invert_y));
-        }
-        if features.controller {
-            rows.push(Row::Number(
-                "Stick X sensitivity",
-                |s| &mut s.controls.stick_sensitivity[0],
-                0.1,
-                5.0,
-                0.1,
-            ));
-            rows.push(Row::Number(
-                "Stick Y sensitivity",
-                |s| &mut s.controls.stick_sensitivity[1],
-                0.1,
-                5.0,
-                0.1,
-            ));
-            rows.push(Row::Number(
-                "Stick dead zone",
-                |s| &mut s.controls.dead_zone,
-                0.0,
-                0.95,
-                0.05,
-            ));
-            rows.push(Row::Toggle("Vibration", |s| &mut s.controls.vibration));
-            rows.push(Row::Number(
-                "Vibration strength",
-                |s| &mut s.controls.vibration_strength,
-                0.0,
-                1.0,
-                0.1,
-            ));
-        }
-        if features.camera {
-            rows.push(Row::Number(
-                "Camera pan speed",
-                |s| &mut s.camera.pan_speed,
-                0.1,
-                5.0,
-                0.1,
-            ));
-            rows.push(Row::Number(
-                "Camera zoom speed",
-                |s| &mut s.camera.zoom_speed,
-                0.1,
-                5.0,
-                0.1,
-            ));
-            rows.push(Row::Toggle("Edge scrolling", |s| {
-                &mut s.camera.edge_scrolling
-            }));
-            rows.push(Row::Number(
-                "Edge scroll speed",
-                |s| &mut s.camera.edge_scroll_speed,
-                0.1,
-                5.0,
-                0.1,
-            ));
-            rows.push(Row::Number(
-                "Camera smoothing",
-                |s| &mut s.camera.smoothing,
-                0.0,
-                1.0,
-                0.05,
-            ));
-        }
-        if features.camera_rotation {
-            rows.push(Row::Number(
-                "Camera rotation speed",
-                |s| &mut s.camera.rotation_speed,
-                0.1,
-                5.0,
-                0.1,
-            ));
-        }
-        if features.default_speed {
-            rows.push(Row::Speed);
-        }
-        rows.extend(toggles.iter().copied().map(Row::Flag));
-        let fits = rows.len() as f32 * 76.0 + 56.0 <= rect.h;
-        let footer = if fits { 56.0 } else { 112.0 };
-        let count = ((rect.h - footer) / 76.0).floor().max(1.0) as usize;
-        let pages = rows.len().div_ceil(count).max(1);
+        let pages = columns.len().div_ceil(per_page).max(1);
         self.page = self.page.min(pages - 1);
-        for (index, row) in rows
-            .into_iter()
-            .skip(self.page * count)
-            .take(count)
-            .enumerate()
-        {
-            let area = Rect::new(rect.x, rect.y + index as f32 * 76.0, rect.w, 72.0);
-            match row {
-                Row::Toggle(label, field) => {
-                    let value = field(&mut session.draft);
-                    if panel_button(
-                        area,
-                        &format!("{label}: {}", if *value { "On" } else { "Off" }),
-                        pointer,
-                    ) {
-                        *value = !*value;
+
+        let width = (rect.w - gap * (per_page - 1) as f32) / per_page as f32;
+        let page = columns.iter().skip(self.page * per_page).take(per_page);
+        for (column, cells) in page.enumerate() {
+            let x = rect.x + column as f32 * (width + gap);
+            for (slot, cell) in cells.iter().enumerate() {
+                let area = Rect::new(x, rect.y + slot as f32 * pitch, width, button_h);
+                match *cell {
+                    Cell::Heading(section) => {
+                        settings_heading(area, &sections[section].title, scale);
                     }
-                }
-                Row::Flag(toggle) => {
-                    let value = session.draft.flag(toggle.key, toggle.default);
-                    let text = format!("{}: {}", toggle.label, if value { "On" } else { "Off" });
-                    if panel_button(area, &text, pointer) {
-                        session.draft.set_flag(toggle.key, !value);
+                    Cell::Row(section, row) => {
+                        let row = &sections[section].rows[row];
+                        draw_row((area, scale), row, draft, content.tab, pointer);
                     }
-                }
-                Row::Speed => speed_row(area, &mut session.draft.default_speed, pointer),
-                Row::Number(label, field, min, max, step) => {
-                    number_row(
-                        area,
-                        label,
-                        field(&mut session.draft),
-                        min,
-                        max,
-                        step,
-                        pointer,
-                    );
                 }
             }
         }
-        let w = (rect.w - 16.0) / 3.0;
         if pages > 1 {
-            let nav_y = rect.bottom() - 104.0;
-            if panel_button(Rect::new(rect.x, nav_y, w, 48.0), "Previous", pointer) {
-                self.page = self.page.saturating_sub(1);
-            }
-            draw_text_centered_in_box(
-                &format!("{} / {pages}", self.page + 1),
-                rect.x + w + 8.0,
-                nav_y,
-                w,
-                48.0,
-                18.0,
-                WHITE,
-            );
-            if panel_button(Rect::new(rect.right() - w, nav_y, w, 48.0), "Next", pointer) {
-                self.page = (self.page + 1).min(pages - 1);
-            }
+            let row = if wide { 1.0 } else { 2.0 };
+            let y = rect.bottom() - button_h - (row - 1.0) * pitch;
+            self.draw_pager(rect, y, pages, scale, pointer);
         }
-        let y = rect.bottom() - 48.0;
-        if panel_button(Rect::new(rect.x, y, w, 48.0), "Defaults", pointer) {
-            session.reset_defaults();
+        draw_footer(rect, scale, draft, content.tab, pointer)
+    }
+
+    fn draw_pager(&mut self, rect: Rect, y: f32, pages: usize, scale: f32, pointer: Pointer) {
+        let button = vec2(100.0, 48.0) * scale;
+        let half = 146.0 * scale;
+        let center = rect.center().x;
+        let previous = Rect::new(center - half, y, button.x, button.y);
+        if settings_button(previous, "Previous", false, scale, pointer) {
+            self.page = self.page.saturating_sub(1);
         }
-        if panel_button(Rect::new(rect.x + w + 8.0, y, w, 48.0), "Cancel", pointer) {
-            session.cancel();
-            return SettingsPanelAction::Cancel;
+        let next = Rect::new(center + half - button.x, y, button.x, button.y);
+        if settings_button(next, "Next", false, scale, pointer) {
+            self.page = (self.page + 1).min(pages - 1);
         }
-        if panel_button(Rect::new(rect.right() - w, y, w, 48.0), "Apply", pointer) {
-            return SettingsPanelAction::Apply;
-        }
-        SettingsPanelAction::None
+        let style = menu_style();
+        draw_text_centered_in_box_ex(
+            &format!("{} / {pages}", self.page + 1),
+            previous.right(),
+            y,
+            next.x - previous.right(),
+            button.y,
+            style.body(18.0 * scale, style.text),
+        );
     }
 }
 
-fn speed_row(rect: Rect, speed: &mut i32, pointer: Pointer) {
-    draw_text_centered_in_box(
-        &format!("New game speed: {}x", (*speed).max(1)),
-        rect.x + 52.0,
-        rect.y,
-        rect.w - 104.0,
-        rect.h,
-        18.0,
-        WHITE,
-    );
-    if panel_button(Rect::new(rect.x, rect.y, 48.0, rect.h), "-", pointer) {
-        *speed = (*speed - 1).clamp(1, 4);
+fn draw_footer(
+    rect: Rect,
+    scale: f32,
+    draft: &mut Draft<'_>,
+    tab: usize,
+    pointer: Pointer,
+) -> SettingsPanelAction {
+    let gap = 8.0 * scale;
+    let h = 48.0 * scale;
+    let w = ((rect.w - gap * 2.0) / 3.0).min(180.0 * scale);
+    // Keep the pager clear of the buttons at the narrowest one-row width.
+    let w = if rect.w >= 760.0 * scale {
+        w.min((rect.w - 308.0 * scale) / 4.0)
+    } else {
+        w
+    };
+    let y = rect.bottom() - h;
+    let button =
+        |x: f32, label: &str| settings_button(Rect::new(x, y, w, h), label, false, scale, pointer);
+    if button(rect.x, "Defaults") {
+        draft.reset(tab);
     }
-    if panel_button(
-        Rect::new(rect.right() - 48.0, rect.y, 48.0, rect.h),
-        "+",
+    if button(rect.right() - w * 2.0 - gap, "Cancel") {
+        draft.session.cancel();
+        return SettingsPanelAction::Cancel;
+    }
+    if button(rect.right() - w, "Apply") {
+        return SettingsPanelAction::Apply;
+    }
+    SettingsPanelAction::None
+}
+
+/// Setting name on the left, its control on the right.
+fn draw_row(
+    (area, scale): (Rect, f32),
+    row: &Row,
+    edits: &mut Draft<'_>,
+    tab: usize,
+    pointer: Pointer,
+) {
+    let w = (area.w * 0.54).min(340.0 * scale);
+    let control = Rect::new(area.right() - w, area.y, w, area.h);
+    let name = Rect::new(area.x, area.y, area.w - w - 12.0 * scale, area.h);
+    let draft = &mut edits.session.draft;
+    match row {
+        Row::Toggle(label, field) => {
+            settings_label(name, label, scale);
+            let value = field(draft);
+            if on_off(control, *value, scale, pointer) {
+                *value = !*value;
+            }
+        }
+        Row::Flag(toggle) => {
+            settings_label(name, toggle.label, scale);
+            let value = draft.flag(toggle.key, toggle.default);
+            if on_off(control, value, scale, pointer) {
+                draft.set_flag(toggle.key, !value);
+            }
+        }
+        Row::Speed => {
+            settings_label(name, "New game speed", scale);
+            let speed = draft.default_speed.clamp(1, 4);
+            let step = stepper(control, &format!("{speed}x"), None, scale, pointer);
+            if step != 0 {
+                draft.default_speed = (speed + step).clamp(1, 4);
+            }
+        }
+        Row::Number(row) => {
+            settings_label(name, row.label, scale);
+            number_control(control, row, (row.field)(draft), scale, pointer);
+        }
+        Row::Choice(section, index) => {
+            let choice = &mut edits.extension.sections_mut(tab)[*section].choices[*index];
+            if let [off, on] = choice.options.as_slice() {
+                settings_label(name, &choice.label, scale);
+                let label = if choice.value == 1 { on } else { off };
+                if settings_button(control, label, choice.value == 1, scale, pointer) {
+                    choice.value = 1 - choice.value.min(1);
+                }
+            } else {
+                let (name, control) = wide_control(area, scale);
+                settings_label(name, &choice.label, scale);
+                let current = Some(choice.value);
+                if let Some(value) = segments(control, &choice.options, current, scale, pointer) {
+                    choice.value = value;
+                }
+            }
+        }
+        Row::SetAll => {
+            let Some((_, options, current)) = edits.extension.set_all(tab) else {
+                return;
+            };
+            if let Some(value) = segments(area, options, current, scale, pointer) {
+                for choice in edits.extension.choices_mut(tab) {
+                    choice.value = value;
+                }
+            }
+        }
+    }
+}
+
+/// Name and control areas for a row of three or more options.
+fn wide_control(area: Rect, scale: f32) -> (Rect, Rect) {
+    let w = (area.w * 0.62).min(440.0 * scale);
+    (
+        Rect::new(area.x, area.y, area.w - w - 12.0 * scale, area.h),
+        Rect::new(area.right() - w, area.y, w, area.h),
+    )
+}
+
+/// One button per option, sized by its text; returns the option chosen.
+fn segments(
+    rect: Rect,
+    options: &[String],
+    current: Option<usize>,
+    scale: f32,
+    pointer: Pointer,
+) -> Option<usize> {
+    let style = menu_style();
+    let text = style.body(18.0 * scale, style.text);
+    let widths: Vec<f32> = options
+        .iter()
+        .map(|option| measure_text_size(option, text).width)
+        .collect();
+    let gap = 4.0 * scale;
+    let count = options.len().max(1) as f32;
+    let spare = rect.w - gap * (count - 1.0) - widths.iter().sum::<f32>();
+    let mut x = rect.x;
+    let mut chosen = None;
+    for (index, (option, width)) in options.iter().zip(&widths).enumerate() {
+        let w = (width + spare / count).max(0.0);
+        let button = Rect::new(x, rect.y, w, rect.h);
+        if settings_button(button, option, current == Some(index), scale, pointer) {
+            chosen = Some(index);
+        }
+        x += w + gap;
+    }
+    chosen
+}
+
+fn on_off(rect: Rect, value: bool, scale: f32, pointer: Pointer) -> bool {
+    settings_button(
+        rect,
+        if value { "On" } else { "Off" },
+        value,
+        scale,
         pointer,
-    ) {
-        *speed = (*speed + 1).clamp(1, 4);
+    )
+}
+
+fn number_control(rect: Rect, row: &NumberRow, value: &mut f32, scale: f32, pointer: Pointer) {
+    let text = if row.max >= 100.0 {
+        format!("{value:.0}")
+    } else {
+        format!("{:.0}%", *value * 100.0)
+    };
+    let filled = (*value - row.min) / (row.max - row.min);
+    let step = stepper(rect, &text, Some(filled), scale, pointer);
+    if step != 0 {
+        *value = (*value + step as f32 * row.step).clamp(row.min, row.max);
     }
+}
+
+/// Minus and plus buttons around a value; returns the step chosen.
+fn stepper(rect: Rect, text: &str, filled: Option<f32>, scale: f32, pointer: Pointer) -> i32 {
+    let style = menu_style();
+    let w = 48.0 * scale;
+    let minus = Rect::new(rect.x, rect.y, w, rect.h);
+    let plus = Rect::new(rect.right() - w, rect.y, w, rect.h);
+    let middle = Rect::new(minus.right(), rect.y, plus.x - minus.right(), rect.h);
+    draw_text_centered_in_box_ex(
+        text,
+        middle.x,
+        middle.y,
+        middle.w,
+        middle.h,
+        style.body(18.0 * scale, style.text),
+    );
+    if let Some(filled) = filled {
+        let inset = 12.0 * scale;
+        let bar = Rect::new(
+            middle.x + inset,
+            middle.bottom() - 8.0 * scale,
+            middle.w - inset * 2.0,
+            4.0 * scale,
+        );
+        draw_rectangle(bar.x, bar.y, bar.w, bar.h, style.control);
+        let fill = bar.w * filled.clamp(0.0, 1.0);
+        draw_rectangle(bar.x, bar.y, fill, bar.h, style.accent);
+    }
+    if settings_button(minus, "-", false, scale, pointer) {
+        return -1;
+    }
+    if settings_button(plus, "+", false, scale, pointer) {
+        return 1;
+    }
+    0
 }
 
 /// Numeric adjustment with explicit tap targets, actual values, and bounds.
@@ -405,14 +462,14 @@ pub fn number_row(
     step: f32,
     pointer: Pointer,
 ) {
-    draw_text_centered_in_box(
+    let style = menu_style();
+    draw_text_centered_in_box_ex(
         &format!("{label}: {value:.2}"),
         rect.x + 52.0,
         rect.y,
         rect.w - 104.0,
         rect.h,
-        18.0,
-        WHITE,
+        style.body(18.0, style.text),
     );
     if panel_button(Rect::new(rect.x, rect.y, 48.0, rect.h), "-", pointer) {
         *value = (*value - step).clamp(min, max);

@@ -1,16 +1,16 @@
 //! Drawing and pointer handling for the menu, always in screen space.
 use super::state::{MainItem, MenuView};
 use super::{quit_game, with};
-use crate::settings::{panel_button, GameSettings, SettingsFeatures, SettingsPanelAction};
-use crate::ui::{draw_text_centered_in_box, Pointer};
+use crate::settings::{
+    draw_settings_window, menu_style, panel_button, Draft, GameSettings, SettingsFeatures,
+    SettingsPage, SettingsPanelAction,
+};
+use crate::ui::{draw_text_centered_in_box_ex, Pointer};
 use macroquad::prelude::*;
 
 /// The frozen game frame is tinted rather than covered, so the composited
 /// frame stays opaque (screenshots of a translucent cover come out washed out).
 const BACKDROP: Color = Color::new(0.36, 0.36, 0.4, 1.0);
-const CARD: Color = Color::new(0.07, 0.09, 0.13, 0.97);
-const EDGE: Color = Color::new(0.45, 0.55, 0.75, 1.0);
-const FOCUS: Color = Color::new(1.0, 0.82, 0.35, 1.0);
 
 /// Apply the settings the game exposes. Fields a game does not surface are
 /// left to the game, so the menu never overrides a game's own UI scale or
@@ -91,9 +91,17 @@ pub(crate) fn draw_open_menu() {
 }
 
 fn card(rect: Rect, title: &str) {
-    draw_rectangle(rect.x, rect.y, rect.w, rect.h, CARD);
-    draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 2.0, EDGE);
-    draw_text_centered_in_box(title, rect.x, rect.y + 8.0, rect.w, 40.0, 30.0, WHITE);
+    let style = menu_style();
+    draw_rectangle(rect.x, rect.y, rect.w, rect.h, style.card);
+    draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 2.0, style.edge);
+    draw_text_centered_in_box_ex(
+        title,
+        rect.x,
+        rect.y + 8.0,
+        rect.w,
+        40.0,
+        style.heading(30.0, style.text),
+    );
 }
 
 fn label(item: MainItem) -> &'static str {
@@ -134,6 +142,7 @@ fn draw_main(sw: f32, sh: f32, pointer: Pointer) -> bool {
     let rect = Rect::new((sw - w) / 2.0, ((sh - h) / 2.0).max(8.0), w, h);
     card(rect, if in_game { "Paused" } else { "Menu" });
     let keyboard = is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter);
+    let accent = menu_style().accent;
     let mut chosen = None;
     for (index, item) in items.iter().enumerate() {
         let button = Rect::new(
@@ -149,7 +158,7 @@ fn draw_main(sw: f32, sh: f32, pointer: Pointer) -> bool {
             chosen = Some(*item);
         }
         if index == selected {
-            draw_rectangle_lines(button.x, button.y, button.w, button.h, 3.0, FOCUS);
+            draw_rectangle_lines(button.x, button.y, button.w, button.h, 3.0, accent);
             if keyboard {
                 chosen = Some(*item);
             }
@@ -158,48 +167,66 @@ fn draw_main(sw: f32, sh: f32, pointer: Pointer) -> bool {
     chosen.is_some_and(|item| with(|menu| menu.activate(item)))
 }
 
+/// The settings page fills the window, wherever it was opened from.
 fn draw_settings(sw: f32, sh: f32, pointer: Pointer) {
-    let w = (sw - 24.0).clamp(320.0, 560.0);
-    let h = (sh - 24.0).clamp(360.0, 640.0);
-    let rect = Rect::new((sw - w) / 2.0, ((sh - h) / 2.0).max(4.0), w, h);
-    card(rect, "Settings");
-    let error = with(|menu| menu.error.clone());
-    let footer = if error.is_some() { 30.0 } else { 0.0 };
-    let mut top = 56.0;
-    if let Some(page) = with(|menu| menu.settings_page) {
-        let x = rect.x + 16.0;
-        let y = rect.y + top;
-        let width = rect.w - 32.0;
-        let general = width * 0.36;
-        draw_text_centered_in_box("General", x, y, general, 44.0, 18.0, FOCUS);
-        draw_rectangle(x, y + 41.0, general, 3.0, FOCUS);
-        let button = Rect::new(x + general + 8.0, y, width - general - 8.0, 44.0);
-        if panel_button(button, page.label, pointer) {
-            with(|menu| menu.visit_page(page));
-            return;
-        }
-        top += 52.0;
+    let (mut tabs, tab, page) = with(|menu| {
+        let tabs = menu.extension_draft.tabs.iter();
+        let tabs: Vec<_> = tabs.map(|tab| tab.label.clone()).collect();
+        (tabs, menu.tab, menu.settings_page)
+    });
+    tabs.insert(0, "General".to_owned());
+    // A page the game draws itself sits after the tabs drawn here.
+    tabs.extend(page.map(|page| page.label.to_owned()));
+    let mut labels: Vec<_> = tabs.iter().map(String::as_str).collect();
+    if labels.len() == 1 {
+        labels.clear();
     }
-    let body = Rect::new(
-        rect.x + 16.0,
-        rect.y + top,
-        rect.w - 32.0,
-        rect.h - top - 16.0 - footer,
-    );
+    let area = Rect::new(0.0, 0.0, sw, sh);
+    let window = draw_settings_window(area, "Settings", &labels, tab, pointer);
+    if let Some(chosen) = window.chosen_tab {
+        with(|menu| match page {
+            Some(page) if chosen + 1 == tabs.len() => menu.visit_page(page),
+            _ => menu.select_tab(chosen),
+        });
+        return;
+    }
+    let mut body = window.content;
+    let error = with(|menu| menu.error.clone());
+    if error.is_some() {
+        body.h -= 32.0 * window.scale;
+    }
     let action = with(|menu| {
         let features = menu.features;
         let toggles = menu.toggles.clone();
         let mut panel = std::mem::take(&mut menu.panel);
         let action = match menu.session.as_mut() {
-            Some(session) => panel.draw_with(body, pointer, session, features, &toggles),
+            Some(session) => {
+                let mut draft = Draft {
+                    session,
+                    extension: &mut menu.extension_draft,
+                };
+                let page = SettingsPage {
+                    tab,
+                    features,
+                    toggles: &toggles,
+                };
+                panel.draw_page((body, window.scale), pointer, &mut draft, page)
+            }
             None => SettingsPanelAction::Cancel,
         };
         menu.panel = panel;
         action
     });
     if let Some(error) = error {
-        let y = rect.bottom() - 38.0;
-        draw_text_centered_in_box(&error, rect.x + 8.0, y, rect.w - 16.0, 28.0, 16.0, RED);
+        let style = menu_style();
+        draw_text_centered_in_box_ex(
+            &error,
+            body.x,
+            body.bottom() + 4.0,
+            body.w,
+            28.0 * window.scale,
+            style.body(16.0 * window.scale, RED),
+        );
     }
     match action {
         SettingsPanelAction::Apply => {

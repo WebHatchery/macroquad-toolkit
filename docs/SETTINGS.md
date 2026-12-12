@@ -54,6 +54,32 @@ save first, then `confirm`; on save failure or menu exit call `revert`. Never
 discard an active preview without reverting. The host retains ownership of the
 window and event loop; the toolkit does not create a competing runtime.
 
+## Full-window settings page
+
+The shared menu's settings page fills the window wherever it was opened: title
+button, pause menu or Escape. Preferences are grouped into Display, Audio, Game,
+Controls, Controller and Camera sections. Windows with room use two columns;
+text and controls grow beyond a 1440x810 layout, and paging appears only when
+the sections do not fit.
+
+A game extends this one page; it does not need a second settings screen:
+
+- **Look and feel:** `settings::set_menu_style` takes a `MenuStyle` with the
+  game's colours and its heading and body fonts. The pause menu uses it too.
+- **Its own preferences:** `menu::set_settings_extension` adds sections to the
+  General tab and extra tabs, described as `SettingsChoice` data. Two options
+  draw as a switch, more as a row of buttons, and `set_all` adds one row that
+  sets a whole tab.
+
+Common and game preferences share one draft. Apply saves the common settings
+and sends `MenuEvent::SettingsApplied`; the game then reads its values with
+`menu::settings_choice(key)` and stores them. Cancel discards both. Defaults
+resets the visible tab. Call `set_settings_extension` again whenever the game
+changes one of the values elsewhere.
+
+`menu::set_settings_page` remains for a page the game must draw itself. It leaves
+the shared page, so prefer the extension for ordinary choices.
+
 ## Screen fitting
 
 Use `ScreenFit::FULL_HD` for a HUD that reflows as the window grows. It follows
