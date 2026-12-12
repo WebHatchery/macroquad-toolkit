@@ -22,6 +22,7 @@ pub fn seeded_value(seed: u64, x: i32, y: i32, scale: f32) -> f32 {
 ///
 /// Unlike [`seeded_value`] it shows no lattice blocks, which suits terrain and
 /// other fields that are shaded or contoured.
+#[inline]
 pub fn seeded_gradient(seed: u32, x: f32, y: f32) -> f32 {
     let (x0, y0) = (x.floor(), y.floor());
     let (dx, dy) = (x - x0, y - y0);
@@ -43,6 +44,7 @@ pub fn seeded_gradient(seed: u32, x: f32, y: f32) -> f32 {
 }
 
 /// Sum `octaves` of [`seeded_gradient`], each twice as fine and half as strong.
+#[inline]
 pub fn seeded_fractal(seed: u32, x: f32, y: f32, octaves: u32) -> f32 {
     let (mut total, mut strength, mut scale, mut limit) = (0.0, 1.0, 1.0, 0.0);
     for octave in 0..octaves {
@@ -60,6 +62,7 @@ pub fn seeded_fractal(seed: u32, x: f32, y: f32, octaves: u32) -> f32 {
 }
 
 /// A well-mixed deterministic hash of one lattice cell.
+#[inline]
 pub fn seeded_cell(seed: u32, x: i32, y: i32) -> u32 {
     let mut h = seed ^ (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
     h ^= h >> 15;
@@ -70,6 +73,7 @@ pub fn seeded_cell(seed: u32, x: i32, y: i32) -> u32 {
 }
 
 /// Contribution of one lattice corner's direction to a nearby point.
+#[inline]
 fn slope(seed: u32, x: i32, y: i32, dx: f32, dy: f32) -> f32 {
     const DIAGONAL: f32 = std::f32::consts::FRAC_1_SQRT_2;
     const DIRECTIONS: [(f32, f32); 8] = [
