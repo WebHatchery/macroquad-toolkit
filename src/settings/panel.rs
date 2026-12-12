@@ -295,7 +295,9 @@ impl SettingsPanel {
             rows.push(Row::Speed);
         }
         rows.extend(toggles.iter().copied().map(Row::Flag));
-        let count = ((rect.h - 112.0) / 76.0).floor().max(1.0) as usize;
+        let fits = rows.len() as f32 * 76.0 + 56.0 <= rect.h;
+        let footer = if fits { 56.0 } else { 112.0 };
+        let count = ((rect.h - footer) / 76.0).floor().max(1.0) as usize;
         let pages = rows.len().div_ceil(count).max(1);
         self.page = self.page.min(pages - 1);
         for (index, row) in rows
@@ -338,21 +340,23 @@ impl SettingsPanel {
             }
         }
         let w = (rect.w - 16.0) / 3.0;
-        let nav_y = rect.bottom() - 104.0;
-        if panel_button(Rect::new(rect.x, nav_y, w, 48.0), "Previous", pointer) {
-            self.page = self.page.saturating_sub(1);
-        }
-        draw_text_centered_in_box(
-            &format!("{} / {pages}", self.page + 1),
-            rect.x + w + 8.0,
-            nav_y,
-            w,
-            48.0,
-            18.0,
-            WHITE,
-        );
-        if panel_button(Rect::new(rect.right() - w, nav_y, w, 48.0), "Next", pointer) {
-            self.page = (self.page + 1).min(pages - 1);
+        if pages > 1 {
+            let nav_y = rect.bottom() - 104.0;
+            if panel_button(Rect::new(rect.x, nav_y, w, 48.0), "Previous", pointer) {
+                self.page = self.page.saturating_sub(1);
+            }
+            draw_text_centered_in_box(
+                &format!("{} / {pages}", self.page + 1),
+                rect.x + w + 8.0,
+                nav_y,
+                w,
+                48.0,
+                18.0,
+                WHITE,
+            );
+            if panel_button(Rect::new(rect.right() - w, nav_y, w, 48.0), "Next", pointer) {
+                self.page = (self.page + 1).min(pages - 1);
+            }
         }
         let y = rect.bottom() - 48.0;
         if panel_button(Rect::new(rect.x, y, w, 48.0), "Defaults", pointer) {
