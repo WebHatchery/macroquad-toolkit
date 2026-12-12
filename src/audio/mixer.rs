@@ -3,6 +3,12 @@ use super::{SoundId, SoundManager};
 use crate::settings::{finite, GameSettings};
 use macroquad::audio::{play_sound, set_sound_volume, PlaySoundParams};
 
+#[cfg(target_arch = "wasm32")]
+extern "C" {
+    /// Provided by the shared web bridge (`rust_management/web/quad-net.js`).
+    fn audio_mute_when_hidden(enabled: bool);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioGroup {
     Sfx,
@@ -34,11 +40,16 @@ pub fn group_volume(settings: &GameSettings, group: AudioGroup, focused: bool) -
 
 impl<T: SoundId> SoundManager<T> {
     /// Call after Apply and whenever focus changes. Updates ongoing sounds.
-    /// `focused` comes from the host's focus/visibility event integration.
+    /// Watch `GameAnalytics::is_foreground` each frame for `focused`. A hidden browser
+    /// tab runs no frames, so the shared page silences that itself.
     pub fn apply_settings(&mut self, settings: &GameSettings, focused: bool) {
         self.settings = settings.clone();
         self.settings.sanitize();
         self.focused = focused;
+        #[cfg(target_arch = "wasm32")]
+        unsafe {
+            audio_mute_when_hidden(self.settings.mute_when_unfocused);
+        }
         self.sfx_volume = group_volume(&self.settings, AudioGroup::Sfx, focused);
         self.music_volume = group_volume(&self.settings, AudioGroup::Music, focused);
         for (id, playback) in self.managed.borrow().iter() {
