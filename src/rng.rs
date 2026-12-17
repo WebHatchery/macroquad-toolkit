@@ -7,6 +7,7 @@ use macroquad::rand;
 use serde::{Deserialize, Serialize};
 
 mod legacy;
+mod weighted;
 pub use legacy::LegacyLcg64;
 
 /// Small deterministic RNG for reproducible generation.
