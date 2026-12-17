@@ -5,7 +5,7 @@
 //! - **Escape opens a menu** with Resume, Settings, Exit to Menu (only while
 //!   a run is in progress) and Exit Game, plus any game entries registered
 //!   with [`set_menu_actions`] (always) or [`set_pause_actions`] (in game).
-//! - **One full-window settings page** — the toolkit [`SettingsPanel`](crate::settings::SettingsPanel) — with volume
+//! - **One settings page** — the toolkit [`SettingsPanel`] — with volume
 //!   controls always present, even in games that have no audio yet.
 //! - **An exit path** for title screens: [`quit_game`].
 //!
