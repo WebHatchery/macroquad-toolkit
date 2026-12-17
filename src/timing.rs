@@ -7,6 +7,9 @@
 
 use serde::{Deserialize, Serialize};
 
+mod tick_pump;
+pub use tick_pump::TickPump;
+
 /// A count-down cooldown. Starts ready; [`Cooldown::trigger`] arms it.
 ///
 /// ```

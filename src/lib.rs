@@ -27,7 +27,7 @@
 //! - [`states`] - Game state machine helpers
 //! - [`rng`] - Random number utilities
 //! - [`math`] - Interpolation, easing, pulse, and tween helpers
-//! - [`timing`] - Cooldowns, timers, interval tickers, phase timelines
+//! - [`timing`] - Cooldowns, timers, interval tickers, fixed-step tick pumps, phase timelines
 //! - [`fx`] - Screen shake, screen fades, particles, floating text
 //! - [`settings`] - Shared user-settings model with persistence
 //! - [`menu`] - Shared Escape menu (resume/settings/exit), settings page and exit
@@ -120,7 +120,7 @@ pub mod prelude {
     pub use crate::math::{
         approach, blink, clamp01, inv_lerp, lerp, pulse01, pulse_range, smoothstep,
     };
-    pub use crate::timing::{Cooldown, IntervalTimer, Timeline, Timer};
+    pub use crate::timing::{Cooldown, IntervalTimer, TickPump, Timeline, Timer};
 
     // Assets and rendering
     pub use crate::assets::{AssetManager, AssetPack};

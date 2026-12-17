@@ -31,7 +31,7 @@ All modules below are available without optional features unless marked.
 | Assets | [assets](src/assets.rs): textures, fonts, ZIP packs, manifests and chroma helpers; [artwork](src/artwork.rs): optional reference pack |
 | Color and procedural images | [colors](src/colors.rs), [raster](src/raster.rs), [noise](src/noise.rs), [paint](src/paint.rs) |
 | Outcome presentation | [reveal](src/reveal.rs): count-ups and staged reveals; [strip](src/strip.rs): deterministic decided-stop reel animation |
-| Motion and time | [math](src/math.rs): interpolation/easing; [timing](src/timing.rs): timers/timelines; [fx](src/fx.rs): shake, fades, particles, floating text, travel, typewriter and CRT effects |
+| Motion and time | [math](src/math.rs): interpolation/easing; [timing](src/timing.rs): timers/timelines and the fixed-step `TickPump`; [fx](src/fx.rs): shake, fades, particles, floating text, travel, typewriter and CRT effects |
 | World data | [grid](src/grid.rs): grids, coordinates, fog and vision; [pathfinding](src/pathfinding.rs): A* and caching; [entities](src/entities.rs): entity storage |
 | Game services | [states](src/states.rs), [events](src/events.rs), [rng](src/rng.rs), [notifications](src/notifications.rs), [achievements](src/achievements.rs) |
 | Audio | [audio](src/audio.rs): playback and settings routing; [synth](src/synth.rs): sound synthesis; [score](src/score.rs): musical composition for synthesis |
@@ -174,11 +174,23 @@ builds ignore browser aliases. `load_with_legacy_keys` offers the same policy fo
 key discovery or deletion.
 
 For new deterministic simulations use state-owned `SeededRng`, persisting and
-restoring its state. `LegacyLcg64<INCREMENT>` is a supported compatibility stream
+restoring its state. `weighted_index`/`choose_weighted` pick in proportion
+to weights (zero and negative weights never win; all-zero returns `None`), and
+`SeededRng::fork(seed, "loot")` gives each system its own stable stream so new
+draws in one system do not shift another's. `LegacyLcg64<INCREMENT>` is a supported compatibility stream
 for games whose saves depend on that sequence. Keep game-specific seed mixing,
 range mapping and random draw order in the game; switching generators changes
 replays. Global RNG helpers are available for callers that do not need isolated
 streams.
+
+## Fixed-step simulation
+
+`TickPump::new(tick_seconds)` turns scaled frame time into whole ticks:
+`run(dt * speed, || { step(); true })` or `take(dt)` when the loop steps
+itself. `with_max_steps` caps one frame's ticks, `with_max_carry` drops a long
+hitch before stepping, `with_max_backlog` trims what the cap left over (`0.0`
+discards it), and `alpha()` blends views between ticks. Call `reset` after a
+load or pause screen. Use it in place of a hand-written accumulator loop.
 
 ## Optional services
 
