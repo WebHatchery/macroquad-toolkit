@@ -57,8 +57,7 @@ impl GameAnalytics {
         }
     }
 
-    /// Start with a game-owned preference instead of showing the shared
-    /// analytics choice screen. The game owns the preference and its UI.
+    /// Start with a game-owned preference instead of the default (on).
     pub async fn start_with_preference(
         json: &str,
         version: &str,
@@ -94,8 +93,7 @@ impl GameAnalytics {
                 return None;
             }
         };
-        let enabled = privacy::choice(&config.game, host.configure).await;
-        Some(AnalyticsClient::with_collection(config, true, enabled))
+        Some(AnalyticsClient::with_collection(config, true, true))
     }
 
     fn start_client_with_preference(
