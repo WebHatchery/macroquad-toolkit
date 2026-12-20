@@ -2,8 +2,8 @@
 use super::state::{MainItem, MenuView};
 use super::{quit_game, with};
 use crate::settings::{
-    draw_settings_window, menu_style, panel_button, Draft, GameSettings, SettingsFeatures,
-    SettingsPage, SettingsPanelAction,
+    draw_settings_window, menu_painter, menu_style, panel_button, Draft, GameSettings,
+    SettingsFeatures, SettingsPage, SettingsPanelAction,
 };
 use crate::ui::{draw_text_centered_in_box_ex, Pointer};
 use macroquad::prelude::*;
@@ -92,8 +92,12 @@ pub(crate) fn draw_open_menu() {
 
 fn card(rect: Rect, title: &str) {
     let style = menu_style();
-    draw_rectangle(rect.x, rect.y, rect.w, rect.h, style.card);
-    draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 2.0, style.edge);
+    if let Some(painter) = menu_painter() {
+        (painter.card)(rect);
+    } else {
+        draw_rectangle(rect.x, rect.y, rect.w, rect.h, style.card);
+        draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 2.0, style.edge);
+    }
     draw_text_centered_in_box_ex(
         title,
         rect.x,
@@ -142,7 +146,7 @@ fn draw_main(sw: f32, sh: f32, pointer: Pointer) -> bool {
     let rect = Rect::new((sw - w) / 2.0, ((sh - h) / 2.0).max(8.0), w, h);
     card(rect, if in_game { "Paused" } else { "Menu" });
     let keyboard = is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter);
-    let accent = menu_style().accent;
+    let style = menu_style();
     let mut chosen = None;
     for (index, item) in items.iter().enumerate() {
         let button = Rect::new(
@@ -154,14 +158,25 @@ fn draw_main(sw: f32, sh: f32, pointer: Pointer) -> bool {
         if pointer.hovering_over(button) {
             with(|menu| menu.selected = index);
         }
-        if panel_button(button, label(*item), pointer) {
-            chosen = Some(*item);
-        }
-        if index == selected {
-            draw_rectangle_lines(button.x, button.y, button.w, button.h, 3.0, accent);
-            if keyboard {
-                chosen = Some(*item);
+        let focused = index == selected;
+        let clicked = if let Some(painter) = menu_painter() {
+            (painter.button)(
+                button,
+                label(*item),
+                pointer,
+                style.body(18.0, style.text),
+                focused,
+            );
+            pointer.released_on(button)
+        } else {
+            let clicked = panel_button(button, label(*item), pointer);
+            if focused {
+                draw_rectangle_lines(button.x, button.y, button.w, button.h, 3.0, style.accent);
             }
+            clicked
+        };
+        if clicked || (focused && keyboard) {
+            chosen = Some(*item);
         }
     }
     chosen.is_some_and(|item| with(|menu| menu.activate(item)))

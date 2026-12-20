@@ -88,6 +88,10 @@ pub(super) fn styled_button(
     text: TextStyle<'_>,
     selected: bool,
 ) -> bool {
+    if let Some(painter) = super::menu_painter() {
+        (painter.button)(rect, label, pointer, text, selected);
+        return pointer.released_on(rect);
+    }
     let style = menu_style();
     let fill = if pointer.hovering_over(rect) || pointer.pressing(rect) {
         style.control_hover

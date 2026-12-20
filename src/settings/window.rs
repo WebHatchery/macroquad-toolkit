@@ -44,7 +44,11 @@ pub(crate) fn draw_settings_window(
     );
     let title_size = if compact { 28.0 } else { 38.0 * scale };
     prepare_text(&style, title_size, scale);
-    draw_rectangle(area.x, area.y, area.w, area.h, style.background);
+    if let Some(painter) = super::menu_painter() {
+        (painter.background)(area);
+    } else {
+        draw_rectangle(area.x, area.y, area.w, area.h, style.background);
+    }
 
     let tab_h = 44.0 * scale;
     // A short window has no height to spare for a separate title row.

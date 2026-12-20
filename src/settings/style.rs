@@ -53,7 +53,27 @@ fn styled(font: Option<&Font>, size: f32, color: Color) -> TextStyle<'_> {
     }
 }
 
+/// Optional artwork shared by pause and settings. The toolkit retains all
+/// hit testing, keyboard navigation and settings state. Draw inside each rect.
+/// The last button argument marks selection or keyboard focus.
+#[derive(Clone, Copy)]
+pub struct MenuPainter {
+    pub button: fn(Rect, &str, crate::ui::Pointer, TextStyle<'_>, bool),
+    pub card: fn(Rect),
+    pub background: fn(Rect),
+}
+
+/// Install game artwork, or pass None to restore the standard menu shapes.
+pub fn set_menu_painter(painter: Option<MenuPainter>) {
+    PAINTER.with(|slot| slot.set(painter));
+}
+
+pub(crate) fn menu_painter() -> Option<MenuPainter> {
+    PAINTER.with(std::cell::Cell::get)
+}
+
 thread_local! {
+    static PAINTER: std::cell::Cell<Option<MenuPainter>> = const { std::cell::Cell::new(None) };
     static STYLE: RefCell<MenuStyle> = RefCell::new(MenuStyle::default());
 }
 

@@ -31,7 +31,8 @@ pub use panel::{
 pub(crate) use panel::{Draft, SettingsPage};
 pub use preview::DisplayPreview;
 pub use session::SettingsSession;
-pub use style::{menu_style, set_menu_style, MenuStyle};
+pub(crate) use style::menu_painter;
+pub use style::{menu_style, set_menu_painter, set_menu_style, MenuPainter, MenuStyle};
 pub(crate) use window::draw_settings_window;
 
 /// Storage key used by [`GameSettings::load`] and [`GameSettings::save`].
