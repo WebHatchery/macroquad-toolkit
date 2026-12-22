@@ -3,6 +3,8 @@
 //! Keep one client per game, call `update` from the frame loop, and pass the
 //! game's foreground play state. Run reports, milestones, completion events
 //! and session ends are retained locally until the intake acknowledges them.
+//! The only identifier sent is random and made fresh for each session, so
+//! nothing links one launch to another. Never add one that lasts longer.
 
 mod config;
 mod game;
@@ -16,8 +18,7 @@ pub use protocol::{validate_run_report, AnalyticsEventName};
 use crate::net::{HttpClient, Pending};
 use protocol::{identifier, BuildTags, Event, EventBatch, IngestEnvelope, QueuedEvent};
 use serde_json::Value;
-use std::collections::VecDeque;
-use storage::Installation;
+use std::collections::{BTreeSet, VecDeque};
 
 const SCHEMA_VERSION: u8 = 1;
 const MAX_QUEUE: usize = 100;
@@ -42,7 +43,9 @@ pub struct AnalyticsClient {
     tags: BuildTags,
     http: HttpClient,
     allowed: bool,
-    installation: Option<Installation>,
+    enabled: bool,
+    /// Once-only milestones already sent from this device.
+    milestones: BTreeSet<String>,
     session: Session,
     queue: VecDeque<QueuedEvent>,
     in_flight: Option<(usize, Pending<IngestEnvelope>)>,
@@ -77,12 +80,18 @@ impl AnalyticsClient {
         };
         let http = HttpClient::new(&config.endpoint)
             .with_header("X-WebHatchery-Analytics-Key", config.write_key.clone());
+        let milestones = if allowed {
+            storage::load_milestones(&config.game)
+        } else {
+            BTreeSet::new()
+        };
         let mut client = Self {
             config,
             tags,
             http,
             allowed,
-            installation: None,
+            enabled: false,
+            milestones,
             session: Session::default(),
             queue: VecDeque::new(),
             in_flight: None,
@@ -95,18 +104,18 @@ impl AnalyticsClient {
     }
 
     pub fn is_enabled(&self) -> bool {
-        self.installation.is_some()
+        self.enabled
     }
 
     /// Apply the player's setting. Disabling discards unsent events and stops
     /// retries. A request already handed to the transport can still arrive.
-    /// Re-enabling starts a new session with the same anonymous installation ID.
+    /// Re-enabling starts a new session with a new random ID.
     pub fn set_enabled(&mut self, enabled: bool) {
         if !self.allowed {
             return;
         }
         if !enabled {
-            self.installation = None;
+            self.enabled = false;
             self.queue.clear();
             self.in_flight = None;
             self.save_queue();
@@ -119,11 +128,7 @@ impl AnalyticsClient {
             macroquad::logging::warn!("Could not generate an analytics session ID");
             return;
         };
-        let Some(installation) = storage::installation(&self.config.game) else {
-            macroquad::logging::warn!("Could not generate an analytics installation ID");
-            return;
-        };
-        self.installation = Some(installation);
+        self.enabled = true;
         self.session = Session {
             id,
             ..Session::default()
@@ -186,14 +191,11 @@ impl AnalyticsClient {
     /// Send this milestone at most once per installation, including across launches.
     pub fn milestone_once(&mut self, name: impl Into<String>) {
         let name = name.into();
-        if name.is_empty() || !identifier(&name, 100) {
+        if !self.enabled || self.session.ended || name.is_empty() || !identifier(&name, 100) {
             return;
         }
-        let Some(installation) = self.installation.as_mut().filter(|_| !self.session.ended) else {
-            return;
-        };
-        if installation.milestones.insert(name.clone()) {
-            storage::save_installation(&self.config.game, installation);
+        if self.milestones.insert(name.clone()) {
+            storage::save_milestones(&self.config.game, &self.milestones);
             self.milestone(name);
         }
     }
@@ -263,9 +265,9 @@ impl AnalyticsClient {
     }
 
     fn emit(&mut self, event: AnalyticsEventName, value: Option<String>, data: Option<Value>) {
-        let Some(installation) = &self.installation else {
+        if !self.enabled {
             return;
-        };
+        }
         let mut retained_changed = event.is_retained();
         if self.queue.len() >= MAX_QUEUE {
             let sending = self.in_flight.as_ref().map_or(0, |(count, _)| *count);
@@ -287,7 +289,6 @@ impl AnalyticsClient {
             tags: self.tags.clone(),
             event: Event {
                 event_id: format!("{}-{:x}", self.session.id, self.session.sequence),
-                installation_id: installation.id.clone(),
                 session_id: self.session.id.clone(),
                 event,
                 value,

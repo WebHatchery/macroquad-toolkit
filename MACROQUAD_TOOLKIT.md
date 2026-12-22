@@ -240,7 +240,9 @@ the preference in the game's settings.
 Run reports use catalogue IDs, counts and flags. See the analytics site's
 `docs/EVENT_CONTRACT.md` for dashboard fields and size limits. Call
 `resume_run` when continuing a saved run and `milestone_once` for progression
-that should count once per installation. Call `end_session` before a graceful
+that should count once per installation, from a list kept on the device. The only
+identifier sent is random and made fresh each session: never add one that lasts
+across launches. Call `end_session` before a graceful
 exit. The client retains important events in a bounded local queue through
 retries and across launches, including the original session and build tags.
 Use the updated publisher's `quad-net.js` and `storage.js` for web builds.

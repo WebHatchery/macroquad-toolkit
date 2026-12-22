@@ -1,6 +1,8 @@
 #![cfg(all(feature = "analytics", not(target_arch = "wasm32")))]
 
-use macroquad_toolkit::persistence::{delete_json_key, json_key_exists};
+use macroquad_toolkit::persistence::{
+    delete_json_key, json_key_exists, load_string_key, save_json_key, save_string_key,
+};
 use macroquad_toolkit::prelude_analytics::*;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -10,6 +12,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 const IDS: &str = "analytics_ids";
+const LEGACY_ID: &str = "analytics_installation_id";
 const QUEUE: &str = "analytics_queue_v1";
 
 struct Game(AnalyticsConfig);
@@ -30,7 +33,7 @@ impl Game {
 
 impl Drop for Game {
     fn drop(&mut self) {
-        for key in [IDS, QUEUE] {
+        for key in [IDS, LEGACY_ID, QUEUE] {
             delete_json_key(&self.0.game, key).unwrap();
         }
     }
@@ -132,16 +135,81 @@ fn sends_restored_run_reports_with_original_tags_and_tracks_foreground_time() {
     assert_eq!(new_events[1]["event"], "session_heartbeat");
     assert_eq!(new_events[1]["active_seconds"], 2);
     assert_eq!(new_events[1]["session_elapsed_seconds"], 3);
-    assert_eq!(
-        old_events[0]["installation_id"],
-        new_events[0]["installation_id"]
-    );
+    for event in old_events.iter().chain(new_events) {
+        assert!(event.get("installation_id").is_none());
+    }
     assert_ne!(old_events[0]["session_id"], new_events[0]["session_id"]);
     assert_ne!(old_events[0]["event_id"], new_events[0]["event_id"]);
     wait_until(&mut client, |client| {
         (client.queued_count() == 0).then_some(())
     });
     assert!(!json_key_exists(&game.0.game, QUEUE));
+}
+
+#[test]
+fn a_permanent_id_from_an_older_build_is_erased_and_never_sent() {
+    const OLD_ID: &str = "0123456789abcdef0123456789abcdef";
+    let (endpoint, requests, start) = intake(&[202, 202]);
+    let game = Game::new(&endpoint);
+    let name = &game.0.game;
+    save_json_key(
+        name,
+        IDS,
+        &json!({"id": OLD_ID, "milestones": ["first_win"]}),
+    )
+    .unwrap();
+    save_string_key(name, LEGACY_ID, OLD_ID).unwrap();
+    save_json_key(
+        name,
+        QUEUE,
+        &json!({"endpoint": endpoint, "events": [{
+            "tags": {"version": "0.0.9", "platform": "web", "source": "dev"},
+            "event": {
+                "event_id": "old-1", "installation_id": OLD_ID, "session_id": "old",
+                "event": "session_ended", "active_seconds": 5, "session_elapsed_seconds": 6
+            }
+        }]}),
+    )
+    .unwrap();
+
+    // A launch that may not save leaves the files alone.
+    drop(AnalyticsClient::with_collection(
+        game.0.clone(),
+        false,
+        true,
+    ));
+    assert!(json_key_exists(name, LEGACY_ID));
+
+    let mut client = AnalyticsClient::new(game.0.clone());
+    assert!(!json_key_exists(name, LEGACY_ID));
+    let saved = load_string_key(name, IDS).unwrap();
+    assert!(!saved.contains(OLD_ID) && saved.contains("first_win"));
+    client.milestone_once("first_win");
+    assert_eq!(client.queued_count(), 2);
+    start.send(()).unwrap();
+    for _ in 0..2 {
+        assert!(!next_batch(&mut client, &requests)
+            .to_string()
+            .contains(OLD_ID));
+    }
+}
+
+#[test]
+fn a_permanent_id_is_erased_even_with_sharing_switched_off() {
+    let game = Game::new("https://example.test/events");
+    save_json_key(
+        &game.0.game,
+        IDS,
+        &json!({"id": "old-id", "milestones": []}),
+    )
+    .unwrap();
+    save_string_key(&game.0.game, LEGACY_ID, "old-id").unwrap();
+    let client = AnalyticsClient::with_collection(game.0.clone(), true, false);
+    assert!(!client.is_enabled());
+    assert!(!json_key_exists(&game.0.game, LEGACY_ID));
+    assert!(!load_string_key(&game.0.game, IDS)
+        .unwrap()
+        .contains("old-id"));
 }
 
 #[test]

@@ -1,16 +1,22 @@
-use super::protocol::{identifier, QueuedEvent};
-use crate::persistence::{delete_json_key, load_json_key, load_string_key, save_json_key};
+use super::protocol::QueuedEvent;
+use crate::persistence::{delete_json_key, json_key_exists, load_json_key, save_json_key};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, VecDeque};
 
-const IDS_KEY: &str = "analytics_ids";
+/// Named for the ID it once held; kept so sent milestones carry over.
+const MILESTONES_KEY: &str = "analytics_ids";
 const LEGACY_ID_KEY: &str = "analytics_installation_id";
 const QUEUE_KEY: &str = "analytics_queue_v1";
 
-#[derive(Serialize, Deserialize)]
-pub(super) struct Installation {
-    pub id: String,
-    pub milestones: BTreeSet<String>,
+/// The once-only milestones already sent, kept on this device. No identifier is
+/// stored here: the only one ever sent is made fresh for each session.
+#[derive(Default, Deserialize)]
+struct SavedMilestones {
+    /// The permanent ID older builds kept. Read only so it can be erased.
+    #[serde(default)]
+    id: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    milestones: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -19,31 +25,24 @@ struct SavedQueue {
     events: VecDeque<QueuedEvent>,
 }
 
-pub(super) fn installation(game: &str) -> Option<Installation> {
-    if let Ok(saved) = load_json_key::<Installation>(game, IDS_KEY) {
-        if valid_id(&saved.id) {
-            return Some(saved);
+/// Load the sent milestones, erasing the permanent ID older builds stored.
+pub(super) fn load_milestones(game: &str) -> BTreeSet<String> {
+    if json_key_exists(game, LEGACY_ID_KEY) {
+        if let Err(error) = delete_json_key(game, LEGACY_ID_KEY) {
+            macroquad::logging::warn!("Could not erase the old analytics ID: {}", error);
         }
     }
-    let id = load_string_key(game, LEGACY_ID_KEY)
-        .ok()
-        .filter(|value| valid_id(value))
-        .or_else(random_id)?;
-    let installation = Installation {
-        id,
-        milestones: BTreeSet::new(),
-    };
-    save_installation(game, &installation);
-    Some(installation)
+    let saved = load_json_key::<SavedMilestones>(game, MILESTONES_KEY).unwrap_or_default();
+    if saved.id.is_some() {
+        save_milestones(game, &saved.milestones);
+    }
+    saved.milestones
 }
 
-fn valid_id(value: &str) -> bool {
-    !value.is_empty() && identifier(value, 64)
-}
-
-pub(super) fn save_installation(game: &str, installation: &Installation) {
-    if let Err(error) = save_json_key(game, IDS_KEY, installation) {
-        macroquad::logging::warn!("Could not save analytics installation: {}", error);
+pub(super) fn save_milestones(game: &str, milestones: &BTreeSet<String>) {
+    let saved = serde_json::json!({ "milestones": milestones });
+    if let Err(error) = save_json_key(game, MILESTONES_KEY, &saved) {
+        macroquad::logging::warn!("Could not save analytics milestones: {}", error);
     }
 }
 
@@ -93,5 +92,5 @@ pub(super) fn random_id() -> Option<String> {
 
     let mut id = String::new();
     unsafe { analytics_random_id() }.to_string(&mut id);
-    (id.len() == 32 && valid_id(&id)).then_some(id)
+    (id.len() == 32 && super::protocol::identifier(&id, 32)).then_some(id)
 }

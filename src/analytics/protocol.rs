@@ -37,7 +37,6 @@ pub(super) struct QueuedEvent {
 #[derive(Serialize, Deserialize)]
 pub(super) struct Event {
     pub event_id: String,
-    pub installation_id: String,
     pub session_id: String,
     pub event: AnalyticsEventName,
     #[serde(skip_serializing_if = "Option::is_none")]
